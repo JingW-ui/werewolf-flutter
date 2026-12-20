@@ -458,94 +458,136 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   }
 
   Widget _buildJoin() {
+    final kbOpen = MediaQuery.of(context).viewInsets.bottom > 0;
+
+    final form = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (!kbOpen) ...[
+          Center(
+            child: Image.asset('assets/branding/logo_mark.png', width: 78, height: 78, filterQuality: FilterQuality.high),
+          ),
+          const SizedBox(height: 20),
+        ],
+        Center(
+          child: Text(
+            '加入房间',
+            style: TextStyle(color: AppColors.white, fontSize: kbOpen ? 22 : 28, fontWeight: FontWeight.w800, letterSpacing: 1),
+          ),
+        ),
+        if (!kbOpen) ...[
+          const SizedBox(height: 8),
+          const Center(
+            child: Text('输入上帝屏幕上的 4 位房间号', style: TextStyle(color: AppColors.muted, fontSize: 13)),
+          ),
+        ],
+        SizedBox(height: kbOpen ? 18 : 32),
+        TextField(
+          controller: _roomController,
+          textAlign: TextAlign.center,
+          textCapitalization: TextCapitalization.characters,
+          textInputAction: TextInputAction.next,
+          maxLength: 4,
+          inputFormatters: [
+            TextInputFormatter.withFunction((oldValue, newValue) {
+              final norm = normRoom(newValue.text);
+              return TextSelection.collapsed(offset: norm.length) == newValue.selection
+                  ? newValue.copyWith(text: norm)
+                  : newValue.copyWith(text: norm, selection: TextSelection.collapsed(offset: norm.length));
+            }),
+          ],
+          style: const TextStyle(
+            color: AppColors.white,
+            fontSize: 30,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 10,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+          decoration: const InputDecoration(hintText: '房间号', counterText: ''),
+          onChanged: (_) {
+            _joinTries = 0;
+            if (_joinError.isNotEmpty) _setState(() => _joinError = '');
+          },
+          onSubmitted: (_) => FocusScope.of(context).nextFocus(),
+        ),
+        const SizedBox(height: 18),
+        const Text('昵称', style: TextStyle(color: AppColors.gray, fontSize: 12, fontWeight: FontWeight.w600)),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _nameController,
+                maxLength: 18,
+                textInputAction: TextInputAction.go,
+                style: const TextStyle(color: AppColors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                decoration: const InputDecoration(hintText: '你的昵称', counterText: ''),
+                onChanged: (_) {
+                  _autoNick = false;
+                  _joinTries = 0;
+                  if (_joinError.isNotEmpty) _setState(() => _joinError = '');
+                },
+                onSubmitted: (_) => _doJoin(),
+              ),
+            ),
+            const SizedBox(width: 10),
+            AppButton(
+              label: '换一个',
+              kind: AppButtonKind.secondary,
+              expanded: false,
+              height: 54,
+              fontSize: 14,
+              onTap: () {
+                _joinTries = 0;
+                _fillRandomNick(exclude: _nameController.text.trim());
+                HapticFeedback.selectionClick();
+              },
+            ),
+          ],
+        ),
+      ],
+    );
+
     return Column(
       children: [
         const TopBar(title: '玩家入座'),
         Expanded(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 20),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              return SingleChildScrollView(
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.fromLTRB(28, kbOpen ? 8 : 20, 28, 12),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: (constraints.maxHeight - (kbOpen ? 20 : 32)).clamp(0.0, double.infinity),
+                  ),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 360),
+                      child: form,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(28, 6, 28, 14),
+            child: Align(
+              alignment: Alignment.center,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 360),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Center(
-                      child: Image.asset('assets/branding/logo_mark.png', width: 78, height: 78, filterQuality: FilterQuality.high),
-                    ),
-                    const SizedBox(height: 20),
-                    const Center(
-                      child: Text('加入房间', style: TextStyle(color: AppColors.white, fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: 1)),
-                    ),
-                    const SizedBox(height: 8),
-                    const Center(
-                      child: Text('输入上帝屏幕上的 4 位房间号', style: TextStyle(color: AppColors.muted, fontSize: 13)),
-                    ),
-                    const SizedBox(height: 32),
-                    TextField(
-                      controller: _roomController,
-                      textAlign: TextAlign.center,
-                      textCapitalization: TextCapitalization.characters,
-                      maxLength: 4,
-                      inputFormatters: [
-                        TextInputFormatter.withFunction((oldValue, newValue) {
-                          final norm = normRoom(newValue.text);
-                          return TextSelection.collapsed(offset: norm.length) == newValue.selection
-                              ? newValue.copyWith(text: norm)
-                              : newValue.copyWith(text: norm, selection: TextSelection.collapsed(offset: norm.length));
-                        }),
-                      ],
-                      style: const TextStyle(
-                        color: AppColors.white,
-                        fontSize: 30,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 10,
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                      decoration: const InputDecoration(hintText: '房间号', counterText: ''),
-                      onChanged: (_) {
-                        _joinTries = 0;
-                        if (_joinError.isNotEmpty) _setState(() => _joinError = '');
-                      },
-                      onSubmitted: (_) => FocusScope.of(context).requestFocus(FocusNode()),
-                    ),
-                    const SizedBox(height: 18),
-                    const Text('昵称', style: TextStyle(color: AppColors.gray, fontSize: 12, fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _nameController,
-                            maxLength: 18,
-                            style: const TextStyle(color: AppColors.white, fontSize: 16, fontWeight: FontWeight.w600),
-                            decoration: const InputDecoration(hintText: '你的昵称', counterText: ''),
-                            onChanged: (_) {
-                              _autoNick = false;
-                              _joinTries = 0;
-                              if (_joinError.isNotEmpty) _setState(() => _joinError = '');
-                            },
-                            onSubmitted: (_) => _doJoin(),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        AppButton(
-                          label: '换一个',
-                          kind: AppButtonKind.secondary,
-                          expanded: false,
-                          height: 54,
-                          fontSize: 14,
-                          onTap: () {
-                            _joinTries = 0;
-                            _fillRandomNick(exclude: _nameController.text.trim());
-                            HapticFeedback.selectionClick();
-                          },
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    ErrorBanner(_joinError),
-                    if (_joinError.isNotEmpty) const SizedBox(height: 12),
+                    if (_joinError.isNotEmpty) ...[
+                      ErrorBanner(_joinError),
+                      const SizedBox(height: 12),
+                    ],
                     AppButton(label: '入座', loading: _joining, onTap: _joining ? null : _doJoin),
                   ],
                 ),

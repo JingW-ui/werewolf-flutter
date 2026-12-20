@@ -812,43 +812,81 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   }
 
   Widget _buildCreate() {
+    final kbOpen = MediaQuery.of(context).viewInsets.bottom > 0;
     return Column(
       children: [
         const TopBar(title: '上帝端'),
         Expanded(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              return SingleChildScrollView(
+                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.fromLTRB(28, kbOpen ? 8 : 24, 28, 12),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: (constraints.maxHeight - (kbOpen ? 20 : 36)).clamp(0.0, double.infinity),
+                  ),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 360),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (!kbOpen) ...[
+                            Center(
+                              child: Image.asset('assets/branding/logo_mark.png', width: 88, height: 88, filterQuality: FilterQuality.high),
+                            ),
+                            const SizedBox(height: 22),
+                          ],
+                          Center(
+                            child: Text(
+                              '开一间房',
+                              style: TextStyle(color: AppColors.white, fontSize: kbOpen ? 22 : 30, fontWeight: FontWeight.w800, letterSpacing: 1),
+                            ),
+                          ),
+                          if (!kbOpen) ...[
+                            const SizedBox(height: 10),
+                            const Center(
+                              child: Text('玩家扫码或输入房间号入座', style: TextStyle(color: AppColors.muted, fontSize: 13)),
+                            ),
+                          ],
+                          SizedBox(height: kbOpen ? 18 : 36),
+                          const Text('你的称呼', style: TextStyle(color: AppColors.gray, fontSize: 12, fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _hostNameController,
+                            enabled: !_creating && !_restoring,
+                            maxLength: 16,
+                            textInputAction: TextInputAction.go,
+                            style: const TextStyle(color: AppColors.white, fontSize: 16),
+                            decoration: const InputDecoration(hintText: '上帝', counterText: ''),
+                            onSubmitted: (_) => _doCreate(),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(28, 6, 28, 14),
+            child: Align(
+              alignment: Alignment.center,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 360),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Center(
-                      child: Image.asset('assets/branding/logo_mark.png', width: 88, height: 88, filterQuality: FilterQuality.high),
-                    ),
-                    const SizedBox(height: 22),
-                    const Center(
-                      child: Text('开一间房', style: TextStyle(color: AppColors.white, fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: 1)),
-                    ),
-                    const SizedBox(height: 10),
-                    const Center(
-                      child: Text('玩家扫码或输入房间号入座', style: TextStyle(color: AppColors.muted, fontSize: 13)),
-                    ),
-                    const SizedBox(height: 36),
-                    const Text('你的称呼', style: TextStyle(color: AppColors.gray, fontSize: 12, fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: _hostNameController,
-                      enabled: !_creating && !_restoring,
-                      maxLength: 16,
-                      style: const TextStyle(color: AppColors.white, fontSize: 16),
-                      decoration: const InputDecoration(hintText: '上帝', counterText: ''),
-                      onSubmitted: (_) => _doCreate(),
-                    ),
-                    const SizedBox(height: 12),
-                    ErrorBanner(_createError),
-                    if (_createError.isNotEmpty) const SizedBox(height: 12),
+                    if (_createError.isNotEmpty) ...[
+                      ErrorBanner(_createError),
+                      const SizedBox(height: 12),
+                    ],
                     AppButton(
                       label: _restoring ? '正在恢复上次的房间…' : '创建房间',
                       loading: _creating || _restoring,
@@ -1372,7 +1410,8 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    final maxHeight = MediaQuery.of(context).size.height * 0.9;
+    final screenH = MediaQuery.of(context).size.height;
+    final maxHeight = ((screenH - bottomInset) * 0.9).clamp(280.0, screenH).toDouble();
     final autoCountsMap = autoCounts(_n < 2 ? 2 : _n);
 
     Widget label(String text) => Padding(
@@ -1386,112 +1425,128 @@ class _SettingsSheetState extends State<_SettingsSheet> {
         top: false,
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: maxHeight),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(22, 0, 22, 18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('房间设置', style: TextStyle(color: AppColors.white, fontSize: 19, fontWeight: FontWeight.w700)),
-                label('上帝称呼'),
-                TextField(
-                  controller: _hostName,
-                  maxLength: 16,
-                  style: const TextStyle(color: AppColors.white, fontSize: 15),
-                  decoration: const InputDecoration(counterText: '', filled: true, fillColor: AppColors.surface2),
-                ),
-                const SizedBox(height: 4),
-                StepperRow(
-                  label: '人数上限',
-                  value: _maxPlayers,
-                  min: 2,
-                  max: 12,
-                  onMinus: () => setState(() => _maxPlayers--),
-                  onPlus: () => setState(() => _maxPlayers++),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                      const Text('房间设置', style: TextStyle(color: AppColors.white, fontSize: 19, fontWeight: FontWeight.w700)),
+                      label('上帝称呼'),
+                      TextField(
+                        controller: _hostName,
+                        maxLength: 16,
+                        textInputAction: TextInputAction.done,
+                        style: const TextStyle(color: AppColors.white, fontSize: 15),
+                        decoration: const InputDecoration(counterText: '', filled: true, fillColor: AppColors.surface2),
+                      ),
+                      const SizedBox(height: 4),
+                      StepperRow(
+                        label: '人数上限',
+                        value: _maxPlayers,
+                        min: 2,
+                        max: 12,
+                        onMinus: () => setState(() => _maxPlayers--),
+                        onPlus: () => setState(() => _maxPlayers++),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Row(
                           children: [
-                            Text('锁定房间', style: TextStyle(color: AppColors.white, fontSize: 15, fontWeight: FontWeight.w600)),
-                            SizedBox(height: 2),
-                            Text('锁定后新玩家不能加入', style: TextStyle(color: AppColors.muted, fontSize: 11)),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('锁定房间', style: TextStyle(color: AppColors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                                  SizedBox(height: 2),
+                                  Text('锁定后新玩家不能加入', style: TextStyle(color: AppColors.muted, fontSize: 11)),
+                                ],
+                              ),
+                            ),
+                            Switch(value: _locked, onChanged: (v) => setState(() => _locked = v)),
                           ],
                         ),
                       ),
-                      Switch(value: _locked, onChanged: (v) => setState(() => _locked = v)),
+                      label('板子配置'),
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(color: AppColors.surface2, borderRadius: BorderRadius.circular(15)),
+                        child: Row(
+                          children: [
+                            _SegButton(
+                              label: '自动板子',
+                              active: !_manualMode,
+                              onTap: () => setState(() {
+                                _manualMode = false;
+                                _error = '';
+                              }),
+                            ),
+                            _SegButton(
+                              label: '手动板子',
+                              active: _manualMode,
+                              onTap: () => setState(() {
+                                _manualMode = true;
+                                _error = '';
+                              }),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (!_manualMode) ...[
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final k in kRoleOrder)
+                              if ((autoCountsMap[k] ?? 0) > 0)
+                                _BoardChip(label: kRoles[k]!.name, count: autoCountsMap[k]!),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          '自动板子 · 共 ${_n < 2 ? 2 : _n} 张：${boardText(autoCountsMap)}',
+                          style: const TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5),
+                        ),
+                      ] else ...[
+                        for (final k in kRoleOrder)
+                          StepperRow(
+                            label: kRoles[k]!.name,
+                            sublabel: kRoles[k]!.en,
+                            value: _manual[k] ?? 0,
+                            min: 0,
+                            max: 12,
+                            onMinus: () => setState(() {
+                              _manual[k] = ((_manual[k] ?? 0) - 1).clamp(0, 12);
+                              _error = '';
+                            }),
+                            onPlus: () => setState(() {
+                              _manual[k] = ((_manual[k] ?? 0) + 1).clamp(0, 12);
+                              _error = '';
+                            }),
+                          ),
+                        const SizedBox(height: 8),
+                        Text(_manualSummary(), style: const TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5)),
+                      ],
                     ],
                   ),
                 ),
-                label('板子配置'),
-                Container(
-                  padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(color: AppColors.surface2, borderRadius: BorderRadius.circular(15)),
-                  child: Row(
-                    children: [
-                      _SegButton(
-                        label: '自动板子',
-                        active: !_manualMode,
-                        onTap: () => setState(() {
-                          _manualMode = false;
-                          _error = '';
-                        }),
-                      ),
-                      _SegButton(
-                        label: '手动板子',
-                        active: _manualMode,
-                        onTap: () => setState(() {
-                          _manualMode = true;
-                          _error = '';
-                        }),
-                      ),
-                    ],
-                  ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 8, 22, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_error.isNotEmpty) ...[ErrorBanner(_error), const SizedBox(height: 10)],
+                    AppButton(label: '保存', loading: _saving, onTap: _saving ? null : _save),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                if (!_manualMode) ...[
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final k in kRoleOrder)
-                        if ((autoCountsMap[k] ?? 0) > 0)
-                          _BoardChip(label: kRoles[k]!.name, count: autoCountsMap[k]!),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    '自动板子 · 共 ${_n < 2 ? 2 : _n} 张：${boardText(autoCountsMap)}',
-                    style: const TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5),
-                  ),
-                ] else ...[
-                  for (final k in kRoleOrder)
-                    StepperRow(
-                      label: kRoles[k]!.name,
-                      sublabel: kRoles[k]!.en,
-                      value: _manual[k] ?? 0,
-                      min: 0,
-                      max: 12,
-                      onMinus: () => setState(() {
-                        _manual[k] = ((_manual[k] ?? 0) - 1).clamp(0, 12);
-                        _error = '';
-                      }),
-                      onPlus: () => setState(() {
-                        _manual[k] = ((_manual[k] ?? 0) + 1).clamp(0, 12);
-                        _error = '';
-                      }),
-                    ),
-                  const SizedBox(height: 8),
-                  Text(_manualSummary(), style: const TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5)),
-                ],
-                if (_error.isNotEmpty) ...[const SizedBox(height: 12), ErrorBanner(_error)],
-                const SizedBox(height: 20),
-                AppButton(label: '保存', loading: _saving, onTap: _saving ? null : _save),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
