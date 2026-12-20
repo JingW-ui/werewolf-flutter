@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../config.dart';
 import '../models/role.dart';
@@ -58,6 +59,13 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   String _netText = '';
   bool _disposed = false;
 
+  bool _narrating = false;
+  int _narrToken = 0;
+  bool _wakeOn = false;
+  bool _wakeBroken = false;
+  bool _leaving = false;
+  bool _allowLeave = false;
+
   int get _playerCount => _room?.players.length ?? 0;
 
   @override
@@ -73,9 +81,26 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
     _syncTimer?.cancel();
+    _narrToken++;
     _hostNameController.dispose();
     unawaited(_audio.dispose());
+    unawaited(_updateWake(false));
     super.dispose();
+  }
+
+  Future<void> _updateWake(bool want) async {
+    if (_wakeBroken || _wakeOn == want) return;
+    _wakeOn = want;
+    try {
+      if (want) {
+        await WakelockPlus.enable();
+      } else {
+        await WakelockPlus.disable();
+      }
+    } catch (_) {
+      _wakeOn = false;
+      _wakeBroken = true;
+    }
   }
 
   @override
@@ -168,6 +193,14 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
       _netText = '';
       _failCount = 0;
     });
+    unawaited(_updateWake(true));
+    final r = _room;
+    if (r != null && r.status == 'playing' && _audio.currentAmbient.isEmpty) {
+      final pos = _currentPos();
+      final night = pos.steps[pos.idx].phase == 'night';
+      unawaited(_audio.ambientStart(night ? 'night_ambience' : 'day_ambient', night ? kNightVol : kDayVol));
+      _setState(() {});
+    }
     _startPolling();
   }
 
@@ -175,6 +208,9 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     _pollTimer?.cancel();
     _pollTimer = null;
     _cancelStepSync();
+    _narrToken++;
+    _narrating = false;
+    unawaited(_updateWake(false));
     await WwStorage.clearHost();
     await _audio.stopSeq();
     await _audio.ambientStop();
@@ -186,6 +222,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
       _failCount = 0;
       _netText = '';
       _polling = false;
+      _allowLeave = false;
     });
   }
 
@@ -402,6 +439,13 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     unawaited(_flushStepSync(my));
   }
 
+  void _cancelNarration() {
+    if (!_narrating) return;
+    _narrToken++;
+    unawaited(_audio.stopSeq());
+    _setState(() => _narrating = false);
+  }
+
   void _goStep(int dir) {
     final r = _room;
     if (r == null || r.status != 'playing') return;
@@ -409,18 +453,37 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     final round = r.round < 1 ? 1 : r.round;
     if (dir > 0) {
       if (pos.idx + 1 < pos.steps.length) {
+        _cancelNarration();
         _enterStep(pos.steps[pos.idx + 1], round);
       } else {
+        _cancelNarration();
         _enterStep(pos.steps[0], round + 1);
       }
     } else if (dir < 0 && pos.idx > 0) {
+      _cancelNarration();
       _enterStep(pos.steps[pos.idx - 1], round);
     }
   }
 
-  void _narrateCurrent() {
+  void _jumpStep(int idx) {
     final r = _room;
     if (r == null || r.status != 'playing') return;
+    final pos = _currentPos();
+    if (idx < 0 || idx >= pos.steps.length || idx == pos.idx) return;
+    _cancelNarration();
+    HapticFeedback.selectionClick();
+    _enterStep(pos.steps[idx], r.round < 1 ? 1 : r.round);
+  }
+
+  Future<void> _narrateCurrent() async {
+    final r = _room;
+    if (r == null || r.status != 'playing') return;
+    if (_narrating) {
+      _narrToken++;
+      await _audio.stopSeq();
+      if (mounted && !_disposed) _setState(() => _narrating = false);
+      return;
+    }
     final pos = _currentPos();
     final st = pos.steps[pos.idx];
     if (st.narr.isEmpty) return;
@@ -433,7 +496,11 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
       }
       _setState(() {});
     }
-    unawaited(_audio.narr(st.narr, 1));
+    final my = ++_narrToken;
+    _setState(() => _narrating = true);
+    unawaited(_audio.narr(st.narr, 1).whenComplete(() {
+      if (mounted && !_disposed && my == _narrToken) _setState(() => _narrating = false);
+    }));
   }
 
   Future<void> _doStart() async {
@@ -448,7 +515,16 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
       showAppToast(context, chk.reason);
       return;
     }
+    final ok = await showAppConfirm(
+      context,
+      title: '确认发牌？',
+      message: '$n 人局：${boardText(chk.counts)}\n\n确认后给当前 $n 位玩家随机发牌。',
+      confirmText: '发牌',
+    );
+    if (!ok || !mounted) return;
     _cancelStepSync();
+    _narrToken++;
+    _narrating = false;
     _audio.unlock();
     final j = await _action('start', {'roles': chk.roles});
     if (j['ok'] == true && mounted) {
@@ -465,6 +541,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
 
   Future<void> _dealAgain(List<String> roles, String toastText) async {
     _cancelStepSync();
+    _narrToken++;
+    _narrating = false;
     _audio.unlock();
     await _audio.stopSeq();
     await _audio.ambientStop();
@@ -481,6 +559,18 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _promptBoardMismatch(int lastCount) async {
+    final n = _playerCount;
+    final ok = await showAppConfirm(
+      context,
+      title: '人数已变化',
+      message: '上局板子是 $lastCount 人，现在有 $n 人。回到大厅后会按当前人数重新匹配板子。',
+      confirmText: '回大厅',
+    );
+    if (!ok || !mounted) return;
+    await _resetRoomNow();
+  }
+
   Future<void> _doRestart() async {
     final roles = _room?.board?.roles;
     if (roles == null || roles.isEmpty) {
@@ -488,11 +578,16 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
       return;
     }
     if (roles.length != _playerCount) {
-      showAppToast(context, '人数与上局板子不符，请先重置');
+      await _promptBoardMismatch(roles.length);
       return;
     }
-    if (!await showAppConfirm(context, title: '重新发牌？')) return;
-    if (!mounted) return;
+    final ok = await showAppConfirm(
+      context,
+      title: '重新发牌？',
+      message: '沿用上一局板子，给当前 $_playerCount 人重新随机发牌。',
+      confirmText: '重新发牌',
+    );
+    if (!ok || !mounted) return;
     await _dealAgain(roles, '已重新发牌');
   }
 
@@ -503,29 +598,55 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
       return;
     }
     if (roles.length != _playerCount) {
-      showAppToast(context, '人数与上局板子不符，请先重置');
+      await _promptBoardMismatch(roles.length);
       return;
     }
-    if (!await showAppConfirm(context, title: '开始下一局？')) return;
-    if (!mounted) return;
+    final ok = await showAppConfirm(
+      context,
+      title: '开始下一局？',
+      message: '保留当前 $_playerCount 人座位，沿用上一局板子重新发牌。',
+      confirmText: '开始下一局',
+    );
+    if (!ok || !mounted) return;
     await _dealAgain(roles, '下一局已开始');
   }
 
-  Future<void> _doReset() async {
-    if (!await showAppConfirm(context, title: '重置房间？')) return;
-    if (!mounted) return;
+  Future<void> _resetRoomNow() async {
     _cancelStepSync();
+    _narrToken++;
+    _narrating = false;
     await _audio.stopSeq();
     await _audio.ambientStop();
     final j = await _action('reset');
-    if (j['ok'] == true && mounted) showAppToast(context, '已回到大厅');
+    if (j['ok'] == true && mounted) {
+      _setState(() => _narrating = false);
+      showAppToast(context, '已回到大厅');
+    }
+  }
+
+  Future<void> _doReset() async {
+    final ok = await showAppConfirm(
+      context,
+      title: '回到大厅？',
+      message: '本局身份和进度会作废，房间回到大厅状态。',
+      confirmText: '回到大厅',
+    );
+    if (!ok || !mounted) return;
+    await _resetRoomNow();
   }
 
   Future<void> _doFinish(String winner) async {
     final isWolf = winner == 'wolf';
-    if (!await showAppConfirm(context, title: '判定${isWolf ? '狼人' : '好人'}胜利？')) return;
-    if (!mounted) return;
+    final ok = await showAppConfirm(
+      context,
+      title: '判定${isWolf ? '狼人' : '好人'}胜利？',
+      message: '玩家手机将同步显示胜负结果。',
+      confirmText: '判定',
+    );
+    if (!ok || !mounted) return;
     _cancelStepSync();
+    _narrToken++;
+    _setState(() => _narrating = false);
     _audio.unlock();
     final j = await _action('finish', {'winner': winner});
     if (j['ok'] == true) _playWin(winner);
@@ -544,6 +665,15 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     final r = _room;
     if (r == null || r.status != 'finished') return;
     _playWin(r.winner == 'wolf' ? 'wolf' : 'good');
+  }
+
+  Future<void> _testAudio() async {
+    _audio.unlock();
+    if (_audio.muted) {
+      await _audio.setMuted(false);
+      if (mounted && !_disposed) _setState(() {});
+    }
+    _audio.oneShot('wolf_howl', 0.8);
   }
 
   void _onAmbientTap(String key) {
@@ -595,9 +725,103 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     if (saved == true && mounted) showAppToast(context, '已保存');
   }
 
+  Future<void> _openSteps() async {
+    final r = _room;
+    if (r == null || r.status != 'playing') return;
+    final pos = _currentPos();
+    final round = r.round < 1 ? 1 : r.round;
+    final night = pos.steps[pos.idx].phase == 'night';
+    final idx = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) {
+        final height = MediaQuery.of(ctx).size.height * 0.78;
+        return SizedBox(
+          height: height,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 0, 22, 10),
+                child: Row(
+                  children: [
+                    Text(night ? '第 $round 夜 · 步骤' : '第 $round 天 · 步骤', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                    const Spacer(),
+                    const Text('点任意一步跳转', style: TextStyle(color: AppColors.muted, fontSize: 12)),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 20),
+                  itemCount: pos.steps.length,
+                  itemBuilder: (_, i) {
+                    final step = pos.steps[i];
+                    final cur = i == pos.idx;
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Material(
+                        color: cur ? AppColors.white : AppColors.surface2,
+                        borderRadius: BorderRadius.circular(14),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () => Navigator.pop(ctx, i),
+                          child: SizedBox(
+                            height: 50,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              child: Row(
+                                children: [
+                                  SizedBox(
+                                    width: 24,
+                                    child: Text(
+                                      '${i + 1}',
+                                      style: TextStyle(
+                                        color: cur ? AppColors.black.withValues(alpha: 0.55) : AppColors.muted,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: Text(
+                                      step.text,
+                                      style: TextStyle(
+                                        color: cur ? AppColors.black : AppColors.white,
+                                        fontSize: 16,
+                                        fontWeight: cur ? FontWeight.w800 : FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  if (cur)
+                                    Text('当前', style: TextStyle(color: AppColors.black.withValues(alpha: 0.55), fontSize: 12, fontWeight: FontWeight.w600)),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (!mounted || idx == null) return;
+    _jumpStep(idx);
+  }
+
   Future<void> _openMore() async {
     final r = _room;
     if (r == null) return;
+    Widget divider() => Container(
+          height: 1,
+          margin: const EdgeInsets.symmetric(horizontal: 22, vertical: 6),
+          color: AppColors.line,
+        );
     final pick = await showModalBottomSheet<String>(
       context: context,
       useSafeArea: true,
@@ -614,10 +838,12 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
               ),
               _SheetMenuItem(label: '全场身份', onTap: () => Navigator.pop(ctx, 'seats')),
               _SheetMenuItem(label: '全部卡牌', onTap: () => Navigator.pop(ctx, 'gallery')),
+              divider(),
               _SheetMenuItem(label: '重新发牌', onTap: () => Navigator.pop(ctx, 'restart')),
               _SheetMenuItem(label: '狼人胜利', onTap: () => Navigator.pop(ctx, 'finish_wolf')),
               _SheetMenuItem(label: '好人胜利', onTap: () => Navigator.pop(ctx, 'finish_good')),
-              _SheetMenuItem(label: '重置房间', onTap: () => Navigator.pop(ctx, 'reset')),
+              divider(),
+              _SheetMenuItem(label: '回到大厅', muted: true, onTap: () => Navigator.pop(ctx, 'reset')),
             ],
           ),
         ),
@@ -802,11 +1028,34 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final r = _room;
-    return Scaffold(
-      backgroundColor: AppColors.black,
-      body: SafeArea(
-        bottom: false,
-        child: r == null ? _buildCreate() : (r.isLobby ? _buildLobby(r) : _buildPlay(r)),
+    return PopScope(
+      canPop: _roomId.isEmpty || _allowLeave,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop || _leaving) return;
+        _leaving = true;
+        final navigator = Navigator.of(context);
+        final playing = r != null && r.status == 'playing';
+        final ok = await showAppConfirm(
+          context,
+          title: '离开房间？',
+          message: playing
+              ? '游戏仍在进行，离开后提词和氛围音会停止；房间会保留，可从首页「我是上帝」继续。'
+              : '房间会保留，可从首页「我是上帝」继续。',
+          confirmText: '离开',
+          cancelText: '继续',
+        );
+        _leaving = false;
+        if (ok && mounted) {
+          setState(() => _allowLeave = true);
+          navigator.pop();
+        }
+      },
+      child: Scaffold(
+        backgroundColor: AppColors.black,
+        body: SafeArea(
+          bottom: false,
+          child: r == null ? _buildCreate() : (r.isLobby ? _buildLobby(r) : _buildPlay(r)),
+        ),
       ),
     );
   }
@@ -1020,6 +1269,14 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                AppButton(
+                  label: '试音 · 狼嚎',
+                  kind: AppButtonKind.secondary,
+                  height: 46,
+                  fontSize: 14,
+                  onTap: _testAudio,
+                ),
+                const SizedBox(height: 10),
                 if (reason.isNotEmpty) ...[
                   Text(reason, style: const TextStyle(color: AppColors.muted, fontSize: 13)),
                   const SizedBox(height: 10),
@@ -1063,9 +1320,26 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
             child: Column(
               children: [
                 const SizedBox(height: 10),
-                Text(
-                  meta,
-                  style: const TextStyle(color: AppColors.muted, fontSize: 13, fontWeight: FontWeight.w600, letterSpacing: 2),
+                Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: _openSteps,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            meta,
+                            style: const TextStyle(color: AppColors.muted, fontSize: 13, fontWeight: FontWeight.w600, letterSpacing: 2),
+                          ),
+                          const SizedBox(width: 2),
+                          const Icon(Icons.expand_more_rounded, color: AppColors.muted, size: 16),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
                 Expanded(
                   child: Center(
@@ -1111,15 +1385,16 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
                     Expanded(
                       flex: 10,
                       child: AppButton(
-                        label: '播报',
+                        label: _narrating ? '停止播报' : '播报',
                         kind: AppButtonKind.secondary,
                         height: 52,
+                        fontSize: 15,
                         onTap: _narrateCurrent,
                       ),
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      flex: 13,
+                      flex: 14,
                       child: AppButton(
                         label: '下一步',
                         height: 52,
@@ -1221,7 +1496,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
                 const SizedBox(height: 10),
                 AppButton(label: '播报结果', kind: AppButtonKind.secondary, onTap: _replayWin),
                 const SizedBox(height: 6),
-                AppButton(label: '重置房间', kind: AppButtonKind.ghost, onTap: _doReset),
+                AppButton(label: '回到大厅', kind: AppButtonKind.ghost, onTap: _doReset),
               ],
             ),
           ),
@@ -1232,9 +1507,10 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
 }
 
 class _SheetMenuItem extends StatelessWidget {
-  const _SheetMenuItem({required this.label, required this.onTap});
+  const _SheetMenuItem({required this.label, required this.onTap, this.muted = false});
   final String label;
   final VoidCallback onTap;
+  final bool muted;
 
   @override
   Widget build(BuildContext context) {
@@ -1248,9 +1524,9 @@ class _SheetMenuItem extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 22),
             child: Row(
               children: [
-                Text(label, style: const TextStyle(color: AppColors.white, fontSize: 16, fontWeight: FontWeight.w600)),
+                Text(label, style: TextStyle(color: muted ? AppColors.gray : AppColors.white, fontSize: 16, fontWeight: FontWeight.w600)),
                 const Spacer(),
-                const Icon(Icons.chevron_right_rounded, color: AppColors.dim, size: 22),
+                Icon(Icons.chevron_right_rounded, color: AppColors.dim, size: 22),
               ],
             ),
           ),

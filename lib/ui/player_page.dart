@@ -424,6 +424,13 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     final st = _state;
     if (st == null || st.myRole == null) return;
     _audio.unlock();
+    if (_flipped && _autoTimer != null) {
+      // 自动亮牌期间第一次点击 = 多看一会儿：取消倒计时并保持翻开，再点一次才盖回。
+      _autoTimer?.cancel();
+      _autoTimer = null;
+      HapticFeedback.selectionClick();
+      return;
+    }
     _autoTimer?.cancel();
     _autoTimer = null;
     HapticFeedback.selectionClick();
