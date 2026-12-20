@@ -1,0 +1,241 @@
+/// 角色元数据、板子预设与夜晚/白天提词脚本（与网页版 roles.js 保持一致）。
+class Role {
+  const Role({
+    required this.key,
+    required this.name,
+    required this.en,
+    required this.team,
+    required this.card,
+    required this.cardAspect,
+    required this.brief,
+  });
+
+  final String key;
+  final String name;
+  final String en;
+  final String team;
+  final String card;
+
+  /// 裁掉黑边后的卡面宽高比（宽 / 高），用于避免拉伸或留下黑边。
+  final double cardAspect;
+  final String brief;
+
+  bool get isWolf => team == 'wolf';
+}
+
+const Map<String, Role> kRoles = {
+  'werewolf': Role(
+    key: 'werewolf',
+    name: '狼人',
+    en: 'Werewolf',
+    team: 'wolf',
+    card: 'assets/cards/werewolf.webp',
+    cardAspect: 0.5465,
+    brief: '每晚与同伴一起睁眼，商议并刀掉一名玩家；白天伪装成好人，混淆视听。',
+  ),
+  'white_wolf_king': Role(
+    key: 'white_wolf_king',
+    name: '白狼王',
+    en: 'White Wolf King',
+    team: 'wolf',
+    card: 'assets/cards/white_wolf_king.webp',
+    cardAspect: 0.6594,
+    brief: '狼人阵营。白天可自爆并带走一名玩家；夜晚与狼人一起睁眼行动。',
+  ),
+  'seer': Role(
+    key: 'seer',
+    name: '预言家',
+    en: 'Seer',
+    team: 'good',
+    card: 'assets/cards/seer.webp',
+    cardAspect: 0.6441,
+    brief: '每晚查验一名玩家，得知其是好人还是狼人，是好人阵营的眼睛。',
+  ),
+  'witch': Role(
+    key: 'witch',
+    name: '女巫',
+    en: 'Witch',
+    team: 'good',
+    card: 'assets/cards/witch.webp',
+    cardAspect: 0.6558,
+    brief: '拥有解药和毒药各一瓶，每晚最多使用一瓶：可救回被刀者，或毒杀一名玩家。',
+  ),
+  'hunter': Role(
+    key: 'hunter',
+    name: '猎人',
+    en: 'Hunter',
+    team: 'good',
+    card: 'assets/cards/hunter.webp',
+    cardAspect: 0.6528,
+    brief: '出局时可开枪带走一名玩家，被女巫毒死时无法开枪。',
+  ),
+  'guard': Role(
+    key: 'guard',
+    name: '守卫',
+    en: 'Guard',
+    team: 'good',
+    card: 'assets/cards/guard.webp',
+    cardAspect: 0.5493,
+    brief: '每晚守护一名玩家使其免受狼人袭击，不能连续两晚守护同一人。',
+  ),
+  'villager': Role(
+    key: 'villager',
+    name: '平民',
+    en: 'Villager',
+    team: 'good',
+    card: 'assets/cards/villager.webp',
+    cardAspect: 0.5876,
+    brief: '没有特殊技能，凭发言与推理找出狼人，用投票把狼人放逐出局。',
+  ),
+};
+
+/// 未翻开时卡背的宽高比（同样已裁掉黑边）。
+const double kCardBackAspect = 0.6604;
+
+const List<String> kRoleOrder = [
+  'werewolf',
+  'white_wolf_king',
+  'seer',
+  'witch',
+  'hunter',
+  'guard',
+  'villager',
+];
+
+const int kMinPlayers = 2;
+const int kMaxPlayers = 12;
+
+const Map<int, List<String>> kPresets = {
+  2: ['werewolf', 'villager'],
+  3: ['werewolf', 'seer', 'villager'],
+  4: ['werewolf', 'seer', 'villager', 'villager'],
+  5: ['werewolf', 'werewolf', 'seer', 'villager', 'villager'],
+  6: ['werewolf', 'werewolf', 'seer', 'witch', 'villager', 'villager'],
+  7: ['werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'villager', 'villager'],
+  8: ['werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'villager', 'villager', 'villager'],
+  9: ['werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'villager', 'villager', 'villager'],
+  10: ['werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'guard', 'villager', 'villager', 'villager'],
+  11: ['werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'guard', 'villager', 'villager', 'villager', 'villager'],
+  12: ['werewolf', 'werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'guard', 'villager', 'villager', 'villager', 'villager'],
+};
+
+int clampPlayers(int n) => n.clamp(kMinPlayers, kMaxPlayers);
+
+List<String> autoRoles(int n) {
+  final list = kPresets[clampPlayers(n)] ?? kPresets[5]!;
+  return List<String>.from(list);
+}
+
+Map<String, int> countsOf(Iterable<String> roles) {
+  final counts = <String, int>{for (final k in kRoleOrder) k: 0};
+  for (final role in roles) {
+    if (counts.containsKey(role)) counts[role] = counts[role]! + 1;
+  }
+  return counts;
+}
+
+Map<String, int> autoCounts(int n) => countsOf(autoRoles(n));
+
+List<String>? manualToRoles(Map<String, int>? manual, int n) {
+  if (manual == null) return null;
+  final arr = <String>[];
+  for (final key in kRoleOrder) {
+    final v = (manual[key] ?? 0).clamp(0, 12);
+    for (var i = 0; i < v; i++) {
+      arr.add(key);
+    }
+  }
+  if (arr.length != n) return null;
+  return arr;
+}
+
+class BoardCheck {
+  const BoardCheck({required this.ok, this.reason = '', this.roles = const [], this.counts = const {}});
+  final bool ok;
+  final String reason;
+  final List<String> roles;
+  final Map<String, int> counts;
+}
+
+BoardCheck checkBoard(List<String> roles, int n) {
+  if (roles.isEmpty) return const BoardCheck(ok: false, reason: '还没有配置板子');
+  if (roles.length != n) {
+    return BoardCheck(ok: false, reason: '角色总数 ${roles.length} ≠ 玩家数 $n');
+  }
+  var wolves = 0;
+  for (final key in roles) {
+    final role = kRoles[key];
+    if (role == null) return BoardCheck(ok: false, reason: '未知角色：$key');
+    if (role.isWolf) wolves++;
+  }
+  if (wolves < 1) return const BoardCheck(ok: false, reason: '至少需要 1 名狼人阵营');
+  if (wolves >= roles.length) return const BoardCheck(ok: false, reason: '不能全是狼人，至少留 1 名好人');
+  return BoardCheck(ok: true, roles: List<String>.from(roles), counts: countsOf(roles));
+}
+
+class NightStep {
+  const NightStep({required this.role, required this.open, required this.close, required this.label});
+  final String role;
+  final String open;
+  final String close;
+  final String label;
+}
+
+List<NightStep> nightSteps(Map<String, int> counts) {
+  final steps = <NightStep>[];
+  final hasWolf = (counts['werewolf'] ?? 0) > 0 || (counts['white_wolf_king'] ?? 0) > 0;
+  if (hasWolf) {
+    final label = (counts['white_wolf_king'] ?? 0) > 0 ? '狼人 / 白狼王' : '狼人';
+    steps.add(NightStep(role: 'werewolf', open: 'wolf_open', close: 'wolf_close', label: label));
+  }
+  const rest = [
+    NightStep(role: 'seer', open: 'seer_open', close: 'seer_close', label: '预言家'),
+    NightStep(role: 'witch', open: 'witch_open', close: 'witch_close', label: '女巫'),
+    NightStep(role: 'guard', open: 'guard_open', close: 'guard_close', label: '守卫'),
+  ];
+  for (final s in rest) {
+    if ((counts[s.role] ?? 0) > 0) steps.add(s);
+  }
+  return steps;
+}
+
+class CueStep {
+  const CueStep({
+    required this.key,
+    required this.text,
+    required this.phase,
+    this.narr = '',
+    this.role,
+  });
+
+  final String key;
+  final String text;
+  final String phase;
+  final String narr;
+  final String? role;
+}
+
+List<CueStep> buildSteps(Map<String, int> counts) {
+  final steps = <CueStep>[
+    const CueStep(key: 'night_close', text: '天黑请闭眼', narr: 'night_close', phase: 'night'),
+  ];
+  for (final s in nightSteps(counts)) {
+    steps.add(CueStep(key: 'open:${s.role}', role: s.role, text: '${s.label}请睁眼', narr: s.open, phase: 'night'));
+    steps.add(CueStep(key: 'close:${s.role}', role: s.role, text: '${s.label}请闭眼', narr: s.close, phase: 'night'));
+  }
+  steps.addAll(const [
+    CueStep(key: 'day_break', text: '天亮了', narr: 'day_break', phase: 'day'),
+    CueStep(key: 'speak', text: '请发言', narr: 'speak', phase: 'day'),
+    CueStep(key: 'vote', text: '请投票', narr: 'vote', phase: 'day'),
+  ]);
+  return steps;
+}
+
+String boardText(Map<String, int> counts) {
+  final parts = <String>[];
+  for (final key in kRoleOrder) {
+    final n = counts[key] ?? 0;
+    if (n > 0) parts.add('$n ${kRoles[key]!.name}');
+  }
+  return parts.isEmpty ? '（空）' : parts.join(' · ');
+}

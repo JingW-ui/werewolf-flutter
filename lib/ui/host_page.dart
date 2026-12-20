@@ -1,0 +1,1522 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+
+import '../config.dart';
+import '../models/role.dart';
+import '../models/room.dart';
+import '../services/api.dart';
+import '../services/audio_service.dart';
+import '../services/storage.dart';
+import '../theme.dart';
+import 'widgets.dart';
+
+class HostPage extends StatefulWidget {
+  const HostPage({super.key});
+
+  @override
+  State<HostPage> createState() => _HostPageState();
+}
+
+class _CurrentBoard {
+  const _CurrentBoard({required this.valid, this.reason = '', this.roles = const [], this.counts = const {}, this.source = ''});
+  final bool valid;
+  final String reason;
+  final List<String> roles;
+  final Map<String, int> counts;
+  final String source;
+}
+
+class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
+  final WwApi _api = const WwApi();
+  final AudioService _audio = AudioService();
+  final TextEditingController _hostNameController = TextEditingController(text: '上帝');
+
+  String _roomId = '';
+  String _godToken = '';
+  GodRoom? _room;
+  int? _version;
+
+  Timer? _pollTimer;
+  bool _polling = false;
+  int _failCount = 0;
+  bool _syncing = false;
+
+  Timer? _syncTimer;
+  int _pending = 0;
+  int _stepSeq = 0;
+  Map<String, dynamic>? _syncPayload;
+  int _syncAttempt = 0;
+  bool _syncFailToastShown = false;
+
+  bool _restoring = false;
+  bool _creating = false;
+  String _createError = '';
+  String _netText = '';
+  bool _disposed = false;
+
+  int get _playerCount => _room?.players.length ?? 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _restoreSavedHost();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    WidgetsBinding.instance.removeObserver(this);
+    _pollTimer?.cancel();
+    _syncTimer?.cancel();
+    _hostNameController.dispose();
+    unawaited(_audio.dispose());
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _roomId.isNotEmpty && _godToken.isNotEmpty) {
+      _pollOnce();
+    }
+  }
+
+  void _setState(VoidCallback fn) {
+    if (!mounted || _disposed) return;
+    setState(fn);
+  }
+
+  Future<void> _restoreSavedHost() async {
+    final saved = await WwStorage.loadHost();
+    if (saved == null) return;
+    _setState(() {
+      _restoring = true;
+      _roomId = saved.roomId;
+      _godToken = saved.godToken;
+    });
+    var tries = 0;
+    while (mounted && !_disposed) {
+      final j = await _api.state(saved.roomId, saved.godToken);
+      if (j['ok'] == true && j['you'] == 'god' && j['room'] is Map) {
+        _setState(() {
+          _restoring = false;
+          _applyRoom(j);
+        });
+        _enterMain();
+        return;
+      }
+      if (isTransientError(j)) {
+        tries++;
+        final delay = (1000 * math.pow(1.6, tries.clamp(1, 4))).round().clamp(1000, 6000);
+        await Future<void>.delayed(Duration(milliseconds: delay));
+        continue;
+      }
+      await WwStorage.clearHost();
+      _setState(() {
+        _restoring = false;
+        _roomId = '';
+        _godToken = '';
+        _room = null;
+        _version = null;
+      });
+      return;
+    }
+  }
+
+  void _applyRoom(Map<String, dynamic> j) {
+    final raw = j['room'];
+    if (raw is Map) _room = GodRoom.fromJson(Map<String, dynamic>.from(raw));
+    if (j['version'] is num) _version = asInt(j['version']);
+  }
+
+  // ---------------- 建房 / 房间生命周期 ----------------
+
+  Future<void> _doCreate() async {
+    if (_creating || _restoring) return;
+    final name = _hostNameController.text.trim().isEmpty ? '上帝' : _hostNameController.text.trim();
+    _setState(() {
+      _creating = true;
+      _createError = '';
+    });
+    final j = await _api.create(name);
+    if (!mounted || _disposed) return;
+    if (j['ok'] == true && j['roomId'] != null && j['godToken'] != null) {
+      _audio.unlock();
+      _roomId = asStr(j['roomId']).toUpperCase();
+      _godToken = asStr(j['godToken']);
+      _setState(() {
+        _creating = false;
+        _room = j['room'] is Map ? GodRoom.fromJson(Map<String, dynamic>.from(j['room'])) : null;
+        _version = j['version'] is num ? asInt(j['version']) : null;
+      });
+      await WwStorage.saveHost(HostSession(roomId: _roomId, godToken: _godToken));
+      _enterMain();
+    } else {
+      _setState(() {
+        _creating = false;
+        _createError = '创建失败：${errorText(j)}';
+      });
+    }
+  }
+
+  void _enterMain() {
+    _setState(() {
+      _netText = '';
+      _failCount = 0;
+    });
+    _startPolling();
+  }
+
+  Future<void> _resetToCreate() async {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _cancelStepSync();
+    await WwStorage.clearHost();
+    await _audio.stopSeq();
+    await _audio.ambientStop();
+    _setState(() {
+      _roomId = '';
+      _godToken = '';
+      _room = null;
+      _version = null;
+      _failCount = 0;
+      _netText = '';
+      _polling = false;
+    });
+  }
+
+  // ---------------- 轮询 ----------------
+
+  int _pollDelayFor(int fails) {
+    if (fails <= 0) return kPollMs;
+    return (kPollMs * (1 << fails.clamp(0, 3))).clamp(kPollMs, 8000);
+  }
+
+  void _schedulePoll(int ms) {
+    _pollTimer?.cancel();
+    _pollTimer = Timer(Duration(milliseconds: ms), () {
+      _pollTimer = null;
+      _pollOnce();
+    });
+  }
+
+  void _startPolling() {
+    _pollTimer?.cancel();
+    _failCount = 0;
+    _pollOnce();
+  }
+
+  Future<void> _pollOnce() async {
+    if (_polling || _roomId.isEmpty || _godToken.isEmpty || _disposed) return;
+    _polling = true;
+    final useVersion = _failCount > 0 ? null : _version;
+    final j = await _api.state(_roomId, _godToken, v: useVersion);
+    _polling = false;
+    if (!mounted || _disposed) return;
+
+    if (j['ok'] == true) {
+      _failCount = 0;
+      _setState(() {
+        _netText = '';
+        if (j['room'] is Map && _pending == 0) {
+          _applyRoom(j);
+        } else if (j['version'] is num) {
+          _version = asInt(j['version']);
+        }
+      });
+      if (_pending != 0 && _syncFailToastShown) {
+        _syncTimer?.cancel();
+        _syncTimer = null;
+        unawaited(_flushStepSync(_pending));
+      }
+      _schedulePoll(_pollDelayFor(0));
+    } else if (j['error'] == 'room_not_found' || j['error'] == 'room_expired' || j['error'] == 'invalid_token') {
+      if (mounted) showAppToast(context, '房间已失效，请重新创建', ms: 4000);
+      await _resetToCreate();
+    } else {
+      _failCount++;
+      _setState(() => _netText = j['error'] == 'timeout' ? '网络较慢' : '重连中');
+      _schedulePoll(_pollDelayFor(_failCount));
+    }
+  }
+
+  Future<void> _refreshState() async {
+    if (_syncing || _roomId.isEmpty || _godToken.isEmpty || _disposed) return;
+    _syncing = true;
+    final j = await _api.state(_roomId, _godToken);
+    _syncing = false;
+    if (!mounted || _disposed) return;
+    if (j['ok'] == true && j['room'] is Map) {
+      _setState(() {
+        _applyRoom(j);
+        _netText = '';
+      });
+    }
+  }
+
+  Future<Map<String, dynamic>> _action(String name, [Map<String, dynamic> extra = const {}]) async {
+    final j = await _api.action(_roomId, _godToken, name, extra);
+    if (!mounted || _disposed) return j;
+    if (j['ok'] == true) {
+      _setState(() => _applyRoom(j));
+    } else {
+      showAppToast(context, '操作失败：${errorText(j)}');
+      unawaited(_refreshState());
+    }
+    return j;
+  }
+
+  // ---------------- 板子 / 提词 ----------------
+
+  _CurrentBoard _currentBoard() {
+    final r = _room;
+    if (r == null) return const _CurrentBoard(valid: false, reason: '房间还没准备好');
+    final n = _playerCount;
+    final board = r.board;
+    if (board != null && board.counts.isNotEmpty) {
+      return _CurrentBoard(valid: true, roles: board.roles, counts: board.counts, source: 'dealt');
+    }
+    final manual = r.settings.manual;
+    if (manual != null) {
+      var total = 0;
+      for (final k in kRoleOrder) {
+        total += (manual[k] ?? 0).clamp(0, 12);
+      }
+      final roles = manualToRoles(manual, n);
+      if (roles == null) {
+        return _CurrentBoard(
+          valid: false,
+          reason: '手动板子角色总数（$total）≠ 当前人数 $n',
+          counts: countsOf(const []),
+        );
+      }
+      final chk = checkBoard(roles, n);
+      if (!chk.ok) return _CurrentBoard(valid: false, reason: chk.reason, counts: countsOf(roles));
+      return _CurrentBoard(valid: true, roles: roles, counts: chk.counts, source: 'manual');
+    }
+    if (n < kMinPlayers) return const _CurrentBoard(valid: false, reason: '至少 2 人入座');
+    final ar = autoRoles(n);
+    return _CurrentBoard(valid: true, roles: ar, counts: countsOf(ar), source: 'auto');
+  }
+
+  ({List<CueStep> steps, int idx}) _currentPos() {
+    final r = _room;
+    final counts = r?.board?.counts ?? const <String, int>{};
+    final steps = buildSteps(counts);
+    final line = (r?.line ?? '').trim();
+    var idx = 0;
+    for (var i = 0; i < steps.length; i++) {
+      if (steps[i].text == line) {
+        idx = i;
+        break;
+      }
+    }
+    return (steps: steps, idx: idx);
+  }
+
+  void _cancelStepSync() {
+    _pending = 0;
+    _stepSeq++;
+    _syncPayload = null;
+    _syncAttempt = 0;
+    _syncFailToastShown = false;
+    _syncTimer?.cancel();
+    _syncTimer = null;
+  }
+
+  Future<void> _flushStepSync(int my) async {
+    if (_pending != my) return;
+    final r = _room;
+    if (r == null || r.status != 'playing') {
+      _pending = 0;
+      return;
+    }
+    final payload = _syncPayload;
+    if (payload == null) {
+      _pending = 0;
+      return;
+    }
+    final j = await _api.action(_roomId, _godToken, 'phase', payload);
+    if (!mounted || _disposed || _pending != my) return;
+    if (j['ok'] == true) {
+      _pending = 0;
+      _syncTimer = null;
+      _syncFailToastShown = false;
+      _syncAttempt = 0;
+      _setState(() {
+        _netText = '';
+        if (j['room'] is Map && _room?.status == 'playing') _applyRoom(j);
+      });
+      return;
+    }
+    final err = j['error'];
+    if (err == 'room_not_found' || err == 'room_expired' || err == 'forbidden') {
+      _pending = 0;
+      if (mounted) showAppToast(context, '房间已失效，请重新创建', ms: 4000);
+      await _resetToCreate();
+      return;
+    }
+    if (err == 'not_playing') {
+      _pending = 0;
+      unawaited(_refreshState());
+      return;
+    }
+    _syncAttempt++;
+    _setState(() => _netText = '重连中');
+    if (!_syncFailToastShown) {
+      _syncFailToastShown = true;
+      if (mounted) showAppToast(context, '网络不佳，已先切换；恢复后自动同步', ms: 2600);
+    }
+    final delay = (800 * math.pow(1.8, _syncAttempt.clamp(1, 5))).round().clamp(800, 6000);
+    _syncTimer?.cancel();
+    _syncTimer = Timer(Duration(milliseconds: delay), () {
+      _syncTimer = null;
+      _flushStepSync(my);
+    });
+  }
+
+  void _enterStep(CueStep step, int round) {
+    final r = _room;
+    if (r == null) return;
+    _audio.unlock();
+    _setState(() {
+      r.phase = step.phase;
+      r.line = step.text;
+      r.round = round;
+    });
+    if (step.key == 'night_close') {
+      unawaited(_audio.ambientStart('night_ambience', kNightVol));
+    } else if (step.key == 'day_break') {
+      unawaited(_audio.ambientStart('day_ambient', kDayVol));
+    }
+    final my = ++_stepSeq;
+    _pending = my;
+    _syncPayload = {'phase': step.phase, 'round': round, 'line': step.text};
+    _syncAttempt = 0;
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    unawaited(_flushStepSync(my));
+  }
+
+  void _goStep(int dir) {
+    final r = _room;
+    if (r == null || r.status != 'playing') return;
+    final pos = _currentPos();
+    final round = r.round < 1 ? 1 : r.round;
+    if (dir > 0) {
+      if (pos.idx + 1 < pos.steps.length) {
+        _enterStep(pos.steps[pos.idx + 1], round);
+      } else {
+        _enterStep(pos.steps[0], round + 1);
+      }
+    } else if (dir < 0 && pos.idx > 0) {
+      _enterStep(pos.steps[pos.idx - 1], round);
+    }
+  }
+
+  void _narrateCurrent() {
+    final r = _room;
+    if (r == null || r.status != 'playing') return;
+    final pos = _currentPos();
+    final st = pos.steps[pos.idx];
+    if (st.narr.isEmpty) return;
+    _audio.unlock();
+    if (_audio.currentAmbient.isEmpty) {
+      if (st.phase == 'night') {
+        unawaited(_audio.ambientStart('night_ambience', kNightVol));
+      } else {
+        unawaited(_audio.ambientStart('day_ambient', kDayVol));
+      }
+      _setState(() {});
+    }
+    unawaited(_audio.narr(st.narr, 1));
+  }
+
+  Future<void> _doStart() async {
+    final n = _playerCount;
+    final b = _currentBoard();
+    if (!b.valid || b.roles.isEmpty) {
+      showAppToast(context, b.reason.isEmpty ? '板子还没配好' : b.reason);
+      return;
+    }
+    final chk = checkBoard(b.roles, n);
+    if (!chk.ok) {
+      showAppToast(context, chk.reason);
+      return;
+    }
+    _cancelStepSync();
+    _audio.unlock();
+    final j = await _action('start', {'roles': chk.roles});
+    if (j['ok'] == true && mounted) {
+      unawaited(_audio.ambientStart('night_ambience', kNightVol));
+      _setState(() {});
+      unawaited(_audio.seq([
+        const AudioItem.sfx('deal', vol: 0.85),
+        const AudioItem.wait(500),
+        const AudioItem.narr('game_start'),
+      ]));
+      showAppToast(context, '已发牌');
+    }
+  }
+
+  Future<void> _dealAgain(List<String> roles, String toastText) async {
+    _cancelStepSync();
+    _audio.unlock();
+    await _audio.stopSeq();
+    await _audio.ambientStop();
+    final j = await _action('start', {'roles': List<String>.from(roles)});
+    if (j['ok'] == true && mounted) {
+      unawaited(_audio.ambientStart('night_ambience', kNightVol));
+      _setState(() {});
+      unawaited(_audio.seq([
+        const AudioItem.sfx('deal', vol: 0.85),
+        const AudioItem.wait(500),
+        const AudioItem.narr('game_start'),
+      ]));
+      showAppToast(context, toastText);
+    }
+  }
+
+  Future<void> _doRestart() async {
+    final roles = _room?.board?.roles;
+    if (roles == null || roles.isEmpty) {
+      showAppToast(context, '没有上一局的板子');
+      return;
+    }
+    if (roles.length != _playerCount) {
+      showAppToast(context, '人数与上局板子不符，请先重置');
+      return;
+    }
+    if (!await showAppConfirm(context, title: '重新发牌？')) return;
+    if (!mounted) return;
+    await _dealAgain(roles, '已重新发牌');
+  }
+
+  Future<void> _doNextGame() async {
+    final roles = _room?.board?.roles;
+    if (roles == null || roles.isEmpty) {
+      showAppToast(context, '没有上一局的板子');
+      return;
+    }
+    if (roles.length != _playerCount) {
+      showAppToast(context, '人数与上局板子不符，请先重置');
+      return;
+    }
+    if (!await showAppConfirm(context, title: '开始下一局？')) return;
+    if (!mounted) return;
+    await _dealAgain(roles, '下一局已开始');
+  }
+
+  Future<void> _doReset() async {
+    if (!await showAppConfirm(context, title: '重置房间？')) return;
+    if (!mounted) return;
+    _cancelStepSync();
+    await _audio.stopSeq();
+    await _audio.ambientStop();
+    final j = await _action('reset');
+    if (j['ok'] == true && mounted) showAppToast(context, '已回到大厅');
+  }
+
+  Future<void> _doFinish(String winner) async {
+    final isWolf = winner == 'wolf';
+    if (!await showAppConfirm(context, title: '判定${isWolf ? '狼人' : '好人'}胜利？')) return;
+    if (!mounted) return;
+    _cancelStepSync();
+    _audio.unlock();
+    final j = await _action('finish', {'winner': winner});
+    if (j['ok'] == true) _playWin(winner);
+  }
+
+  void _playWin(String winner) {
+    _audio.unlock();
+    unawaited(_audio.ambientStop());
+    unawaited(_audio.seq([
+      AudioItem.narr(winner == 'wolf' ? 'wolf_win' : 'good_win'),
+      const AudioItem.sfx('victory', vol: 0.8),
+    ]));
+  }
+
+  void _replayWin() {
+    final r = _room;
+    if (r == null || r.status != 'finished') return;
+    _playWin(r.winner == 'wolf' ? 'wolf' : 'good');
+  }
+
+  void _onAmbientTap(String key) {
+    _audio.unlock();
+    if (key == 'howl') {
+      _audio.oneShot('wolf_howl', 0.7);
+      return;
+    }
+    if (key == 'night') {
+      if (_audio.currentAmbient == 'night_ambience') {
+        unawaited(_audio.ambientStop());
+      } else {
+        unawaited(_audio.ambientStart('night_ambience', kNightVol));
+      }
+    } else if (key == 'day') {
+      if (_audio.currentAmbient == 'day_ambient') {
+        unawaited(_audio.ambientStop());
+      } else {
+        unawaited(_audio.ambientStart('day_ambient', kDayVol));
+      }
+    } else if (key == 'mute') {
+      unawaited(_audio.toggleMute());
+    }
+    _setState(() {});
+  }
+
+  // ---------------- 弹层：设置 / 更多 / 全场身份 / 全部卡牌 ----------------
+
+  Future<void> _openSettings() async {
+    final r = _room;
+    if (r == null) return;
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => _SettingsSheet(
+        room: r,
+        playerCount: _playerCount,
+        onSave: (settings) async {
+          final j = await _api.action(_roomId, _godToken, 'updateSettings', {'settings': settings});
+          if (j['ok'] == true) {
+            if (j['room'] is Map) _setState(() => _applyRoom(j));
+            return null;
+          }
+          return '保存失败：${errorText(j)}';
+        },
+      ),
+    );
+    if (saved == true && mounted) showAppToast(context, '已保存');
+  }
+
+  Future<void> _openMore() async {
+    final r = _room;
+    if (r == null) return;
+    final pick = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(22, 0, 22, 8),
+                child: Align(alignment: Alignment.centerLeft, child: Text('更多', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
+              ),
+              _SheetMenuItem(label: '全场身份', onTap: () => Navigator.pop(ctx, 'seats')),
+              _SheetMenuItem(label: '全部卡牌', onTap: () => Navigator.pop(ctx, 'gallery')),
+              _SheetMenuItem(label: '重新发牌', onTap: () => Navigator.pop(ctx, 'restart')),
+              _SheetMenuItem(label: '狼人胜利', onTap: () => Navigator.pop(ctx, 'finish_wolf')),
+              _SheetMenuItem(label: '好人胜利', onTap: () => Navigator.pop(ctx, 'finish_good')),
+              _SheetMenuItem(label: '重置房间', onTap: () => Navigator.pop(ctx, 'reset')),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || pick == null) return;
+    switch (pick) {
+      case 'seats':
+        _openSeats();
+      case 'gallery':
+        _openGallery();
+      case 'restart':
+        await _doRestart();
+      case 'finish_wolf':
+        await _doFinish('wolf');
+      case 'finish_good':
+        await _doFinish('good');
+      case 'reset':
+        await _doReset();
+    }
+  }
+
+  void _openSeats() {
+    final r = _room;
+    if (r == null) return;
+    final players = List<PlayerRec>.from(r.players)..sort((a, b) => a.seat.compareTo(b.seat));
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) {
+        final height = MediaQuery.of(ctx).size.height * 0.86;
+        return SizedBox(
+          height: height,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 0, 22, 10),
+                child: Row(
+                  children: [
+                    const Text('全场身份', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                    const Spacer(),
+                    Text('${players.length} 人', style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: players.isEmpty
+                    ? const Center(child: Text('还没有玩家入座', style: TextStyle(color: AppColors.muted)))
+                    : GridView.builder(
+                        padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 2,
+                          crossAxisSpacing: 10,
+                          mainAxisSpacing: 10,
+                          childAspectRatio: 1.55,
+                        ),
+                        itemCount: players.length,
+                        itemBuilder: (_, i) {
+                          final p = players[i];
+                          final role = p.role == null ? null : kRoles[p.role];
+                          final cardAspect = role?.cardAspect ?? kCardBackAspect;
+                          return Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(color: AppColors.surface2, borderRadius: BorderRadius.circular(16)),
+                            child: Row(
+                              children: [
+                                SizedBox(
+                                  height: 62,
+                                  child: AspectRatio(
+                                    aspectRatio: cardAspect,
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: Image.asset(role?.card ?? 'assets/cards/back.webp', fit: BoxFit.cover),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text('${p.seat} 号', style: const TextStyle(color: AppColors.muted, fontSize: 11, fontWeight: FontWeight.w600)),
+                                      const SizedBox(height: 2),
+                                      Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+                                      const SizedBox(height: 4),
+                                      Text(role?.name ?? '未发牌', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppColors.gray, fontSize: 12)),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _openGallery() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) {
+        final height = MediaQuery.of(ctx).size.height * 0.9;
+        final entries = <({String name, String brief, String card, double aspect})>[
+          for (final key in kRoleOrder)
+            (name: kRoles[key]!.name, brief: kRoles[key]!.brief, card: kRoles[key]!.card, aspect: kRoles[key]!.cardAspect),
+          (name: '卡背', brief: '未翻开的身份牌。', card: 'assets/cards/back.webp', aspect: kCardBackAspect),
+        ];
+        return SizedBox(
+          height: height,
+          child: Column(
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(22, 0, 22, 10),
+                child: Align(alignment: Alignment.centerLeft, child: Text('全部卡牌', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
+              ),
+              Expanded(
+                child: GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    crossAxisSpacing: 14,
+                    mainAxisSpacing: 18,
+                    childAspectRatio: 0.47,
+                  ),
+                  itemCount: entries.length,
+                  itemBuilder: (_, i) {
+                    final e = entries[i];
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        AspectRatio(
+                          aspectRatio: 2 / 3,
+                          child: Center(
+                            child: AspectRatio(
+                              aspectRatio: e.aspect,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(14),
+                                child: Image.asset(e.card, fit: BoxFit.cover),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(e.name, style: const TextStyle(color: AppColors.white, fontSize: 16, fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 3),
+                        Expanded(
+                          child: Text(
+                            e.brief,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: AppColors.muted, fontSize: 11, height: 1.4),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _copyLink() async {
+    await Clipboard.setData(ClipboardData(text: playerUrlFor(_roomId)));
+    if (mounted) showAppToast(context, '已复制');
+  }
+
+  // ---------------- 构建 ----------------
+
+  @override
+  Widget build(BuildContext context) {
+    final r = _room;
+    return Scaffold(
+      backgroundColor: AppColors.black,
+      body: SafeArea(
+        bottom: false,
+        child: r == null ? _buildCreate() : (r.isLobby ? _buildLobby(r) : _buildPlay(r)),
+      ),
+    );
+  }
+
+  Widget _buildCreate() {
+    return Column(
+      children: [
+        const TopBar(title: '上帝端'),
+        Expanded(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 360),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Image.asset('assets/branding/logo_mark.png', width: 88, height: 88, filterQuality: FilterQuality.high),
+                    ),
+                    const SizedBox(height: 22),
+                    const Center(
+                      child: Text('开一间房', style: TextStyle(color: AppColors.white, fontSize: 30, fontWeight: FontWeight.w800, letterSpacing: 1)),
+                    ),
+                    const SizedBox(height: 10),
+                    const Center(
+                      child: Text('玩家扫码或输入房间号入座', style: TextStyle(color: AppColors.muted, fontSize: 13)),
+                    ),
+                    const SizedBox(height: 36),
+                    const Text('你的称呼', style: TextStyle(color: AppColors.gray, fontSize: 12, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _hostNameController,
+                      enabled: !_creating && !_restoring,
+                      maxLength: 16,
+                      style: const TextStyle(color: AppColors.white, fontSize: 16),
+                      decoration: const InputDecoration(hintText: '上帝', counterText: ''),
+                      onSubmitted: (_) => _doCreate(),
+                    ),
+                    const SizedBox(height: 12),
+                    ErrorBanner(_createError),
+                    if (_createError.isNotEmpty) const SizedBox(height: 12),
+                    AppButton(
+                      label: _restoring ? '正在恢复上次的房间…' : '创建房间',
+                      loading: _creating || _restoring,
+                      onTap: _creating || _restoring ? null : _doCreate,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildLobby(GodRoom r) {
+    final b = _currentBoard();
+    final n = _playerCount;
+    final reason = n < kMinPlayers ? '至少 2 人入座' : (b.valid ? '' : b.reason);
+    final players = List<PlayerRec>.from(r.players)..sort((a, b) => a.seat.compareTo(b.seat));
+
+    return Column(
+      children: [
+        TopBar(
+          title: '狼人杀',
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              NetBadge(text: _netText),
+              if (_netText.isNotEmpty) const SizedBox(width: 6),
+              TextAction('卡牌', onTap: _openGallery),
+              TextAction('设置', onTap: _openSettings),
+            ],
+          ),
+        ),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final qrSize = (constraints.maxWidth * 0.58).clamp(184.0, 236.0);
+              return SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: Column(
+                      children: [
+                        const Text('扫码入座', style: TextStyle(color: AppColors.muted, fontSize: 13, letterSpacing: 3)),
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(color: AppColors.white, borderRadius: BorderRadius.circular(26)),
+                          child: QrImageView(
+                            data: playerUrlFor(_roomId),
+                            version: QrVersions.auto,
+                            size: qrSize,
+                            backgroundColor: AppColors.white,
+                            eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: AppColors.black),
+                            dataModuleStyle: const QrDataModuleStyle(dataModuleShape: QrDataModuleShape.square, color: AppColors.black),
+                            gapless: true,
+                            padding: EdgeInsets.zero,
+                            semanticsLabel: '玩家入座二维码',
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Text(
+                              _roomId,
+                              style: const TextStyle(
+                                color: AppColors.white,
+                                fontSize: 38,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 7,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            TextAction('复制链接', onTap: _copyLink),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '$n / ${r.maxPlayers}',
+                          style: const TextStyle(color: AppColors.gray, fontSize: 16, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()]),
+                        ),
+                        if (players.isNotEmpty) ...[
+                          const SizedBox(height: 18),
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final p in players)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                                  decoration: BoxDecoration(color: AppColors.surface, borderRadius: BorderRadius.circular(999)),
+                                  child: Text.rich(
+                                    TextSpan(
+                                      children: [
+                                        TextSpan(text: '${p.seat}', style: const TextStyle(color: AppColors.white, fontWeight: FontWeight.w800, fontSize: 13)),
+                                        TextSpan(text: '  ${p.name}', style: const TextStyle(color: AppColors.gray, fontSize: 13)),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                        if (b.valid && n >= kMinPlayers) ...[
+                          const SizedBox(height: 22),
+                          Text(
+                            '本局板子 · $n 人：${boardText(b.counts)}',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: AppColors.muted, fontSize: 13, height: 1.5),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 6, 24, 14),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (reason.isNotEmpty) ...[
+                  Text(reason, style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+                  const SizedBox(height: 10),
+                ],
+                AppButton(label: '开始游戏', onTap: reason.isEmpty ? _doStart : null),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPlay(GodRoom r) {
+    final finished = r.isFinished;
+    if (finished) return _buildFinished(r);
+
+    final pos = _currentPos();
+    final st = pos.steps[pos.idx];
+    final round = r.round < 1 ? 1 : r.round;
+    final night = st.phase == 'night';
+    final meta = '${night ? '第 $round 夜' : '第 $round 天'} · ${pos.idx + 1} / ${pos.steps.length}';
+    final cueSize = st.text.length <= 6 ? 52.0 : (st.text.length <= 9 ? 44.0 : 38.0);
+
+    return Column(
+      children: [
+        TopBar(
+          title: '房间 $_roomId',
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              NetBadge(text: _netText),
+              if (_netText.isNotEmpty) const SizedBox(width: 6),
+              TextAction('更多', onTap: _openMore),
+            ],
+          ),
+        ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Column(
+              children: [
+                const SizedBox(height: 10),
+                Text(
+                  meta,
+                  style: const TextStyle(color: AppColors.muted, fontSize: 13, fontWeight: FontWeight.w600, letterSpacing: 2),
+                ),
+                Expanded(
+                  child: Center(
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      switchInCurve: Curves.easeOut,
+                      switchOutCurve: Curves.easeIn,
+                      transitionBuilder: (child, anim) => FadeTransition(
+                        opacity: anim,
+                        child: SlideTransition(
+                          position: Tween<Offset>(begin: const Offset(0, 0.04), end: Offset.zero).animate(anim),
+                          child: child,
+                        ),
+                      ),
+                      child: Text(
+                        st.text,
+                        key: ValueKey('$round-${pos.idx}-${st.text}'),
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: AppColors.white,
+                          fontSize: cueSize,
+                          fontWeight: FontWeight.w800,
+                          height: 1.25,
+                          letterSpacing: 1.5,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    if (pos.idx > 0) ...[
+                      AppButton(
+                        label: '上一步',
+                        kind: AppButtonKind.ghost,
+                        expanded: false,
+                        height: 52,
+                        fontSize: 14,
+                        onTap: () => _goStep(-1),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    Expanded(
+                      flex: 10,
+                      child: AppButton(
+                        label: '播报',
+                        kind: AppButtonKind.secondary,
+                        height: 52,
+                        onTap: _narrateCurrent,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 13,
+                      child: AppButton(
+                        label: '下一步',
+                        height: 52,
+                        onTap: () => _goStep(1),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                _buildAmbientBar(),
+                const SizedBox(height: 8),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAmbientBar() {
+    final amb = _audio.currentAmbient;
+    final muted = _audio.muted;
+    Widget item(String key, String label, bool active) {
+      return Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 3),
+          child: Material(
+            color: active ? AppColors.white : AppColors.surface,
+            borderRadius: BorderRadius.circular(13),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => _onAmbientTap(key),
+              child: SizedBox(
+                height: 44,
+                child: Center(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      color: active ? AppColors.black : AppColors.gray,
+                      fontSize: 13,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      children: [
+        item('howl', '狼嚎', false),
+        item('night', '夜晚', amb == 'night_ambience'),
+        item('day', '白天', amb == 'day_ambient'),
+        item('mute', muted ? '已静音' : '静音', muted),
+      ],
+    );
+  }
+
+  Widget _buildFinished(GodRoom r) {
+    final wolf = r.winner == 'wolf';
+    return Column(
+      children: [
+        TopBar(
+          title: '房间 $_roomId',
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              NetBadge(text: _netText),
+              if (_netText.isNotEmpty) const SizedBox(width: 6),
+              TextAction('更多', onTap: _openMore),
+            ],
+          ),
+        ),
+        Expanded(
+          child: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('结 算', style: TextStyle(color: AppColors.muted, fontSize: 13, letterSpacing: 4)),
+                const SizedBox(height: 20),
+                Text(
+                  wolf ? '狼人胜利' : '好人胜利',
+                  style: const TextStyle(color: AppColors.white, fontSize: 46, fontWeight: FontWeight.w800, letterSpacing: 2),
+                ),
+              ],
+            ),
+          ),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 14),
+            child: Column(
+              children: [
+                AppButton(label: '下一局', onTap: _doNextGame),
+                const SizedBox(height: 10),
+                AppButton(label: '播报结果', kind: AppButtonKind.secondary, onTap: _replayWin),
+                const SizedBox(height: 6),
+                AppButton(label: '重置房间', kind: AppButtonKind.ghost, onTap: _doReset),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SheetMenuItem extends StatelessWidget {
+  const _SheetMenuItem({required this.label, required this.onTap});
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          height: 54,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 22),
+            child: Row(
+              children: [
+                Text(label, style: const TextStyle(color: AppColors.white, fontSize: 16, fontWeight: FontWeight.w600)),
+                const Spacer(),
+                const Icon(Icons.chevron_right_rounded, color: AppColors.dim, size: 22),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SegButton extends StatelessWidget {
+  const _SegButton({required this.label, required this.active, required this.onTap});
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Material(
+        color: active ? AppColors.white : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: SizedBox(
+            height: 42,
+            child: Center(
+              child: Text(
+                label,
+                style: TextStyle(color: active ? AppColors.black : AppColors.gray, fontSize: 14, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsSheet extends StatefulWidget {
+  const _SettingsSheet({required this.room, required this.playerCount, required this.onSave});
+
+  final GodRoom room;
+  final int playerCount;
+  final Future<String?> Function(Map<String, dynamic> settings) onSave;
+
+  @override
+  State<_SettingsSheet> createState() => _SettingsSheetState();
+}
+
+class _SettingsSheetState extends State<_SettingsSheet> {
+  late final TextEditingController _hostName;
+  late bool _manualMode;
+  late Map<String, int> _manual;
+  late int _maxPlayers;
+  late bool _locked;
+  bool _saving = false;
+  String _error = '';
+
+  int get _n => widget.playerCount;
+
+  @override
+  void initState() {
+    super.initState();
+    final r = widget.room;
+    _hostName = TextEditingController(text: r.hostName.isEmpty ? '上帝' : r.hostName);
+    _manualMode = r.settings.manual != null;
+    _manual = Map<String, int>.from(autoCounts(_n < 2 ? 2 : _n));
+    final savedManual = r.settings.manual;
+    if (savedManual != null) {
+      for (final k in kRoleOrder) {
+        _manual[k] = (savedManual[k] ?? 0).clamp(0, 12);
+      }
+    }
+    _maxPlayers = r.maxPlayers.clamp(2, 12);
+    _locked = r.locked;
+  }
+
+  @override
+  void dispose() {
+    _hostName.dispose();
+    super.dispose();
+  }
+
+  String _manualSummary() {
+    if (_n < 2) return '至少 2 人入座后才能开局（当前 $_n 人）。';
+    var total = 0;
+    for (final k in kRoleOrder) {
+      total += _manual[k] ?? 0;
+    }
+    if (total != _n) return '角色总数 $total ≠ 玩家数 $_n';
+    final roles = manualToRoles(_manual, _n);
+    if (roles == null) return '角色配置不对';
+    final chk = checkBoard(roles, _n);
+    if (!chk.ok) return chk.reason;
+    return '手动板子 · 共 $total 张：${boardText(chk.counts)}';
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final hostName = _hostName.text.trim().isEmpty ? '上帝' : _hostName.text.trim();
+    if (_maxPlayers < 2 || _maxPlayers > 12) {
+      setState(() => _error = '房间人数上限需在 2–12 之间');
+      return;
+    }
+    if (_maxPlayers < _n) {
+      setState(() => _error = '人数上限不能小于已入座人数（$_n）');
+      return;
+    }
+    if (_manualMode && _n >= 2) {
+      var total = 0;
+      for (final k in kRoleOrder) {
+        total += _manual[k] ?? 0;
+      }
+      if (total != _n) {
+        setState(() => _error = '手动板子的角色总数（$total）必须等于当前玩家数（$_n）');
+        return;
+      }
+      final roles = manualToRoles(_manual, _n);
+      final chk = checkBoard(roles ?? const [], _n);
+      if (!chk.ok) {
+        setState(() => _error = chk.reason);
+        return;
+      }
+    }
+
+    Map<String, dynamic>? manualPayload;
+    if (_manualMode) {
+      manualPayload = {};
+      for (final k in kRoleOrder) {
+        if ((_manual[k] ?? 0) > 0) manualPayload[k] = _manual[k];
+      }
+    }
+    final payload = <String, dynamic>{
+      'auto': !_manualMode,
+      'manual': manualPayload,
+      'hostName': hostName,
+      'maxPlayers': _maxPlayers,
+      'locked': _locked,
+    };
+    setState(() {
+      _saving = true;
+      _error = '';
+    });
+    final err = await widget.onSave(payload);
+    if (!mounted) return;
+    if (err != null) {
+      setState(() {
+        _saving = false;
+        _error = err;
+      });
+      return;
+    }
+    Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final maxHeight = MediaQuery.of(context).size.height * 0.9;
+    final autoCountsMap = autoCounts(_n < 2 ? 2 : _n);
+
+    Widget label(String text) => Padding(
+          padding: const EdgeInsets.only(bottom: 8, top: 18),
+          child: Text(text, style: const TextStyle(color: AppColors.gray, fontSize: 12, fontWeight: FontWeight.w600)),
+        );
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(22, 0, 22, 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('房间设置', style: TextStyle(color: AppColors.white, fontSize: 19, fontWeight: FontWeight.w700)),
+                label('上帝称呼'),
+                TextField(
+                  controller: _hostName,
+                  maxLength: 16,
+                  style: const TextStyle(color: AppColors.white, fontSize: 15),
+                  decoration: const InputDecoration(counterText: '', filled: true, fillColor: AppColors.surface2),
+                ),
+                const SizedBox(height: 4),
+                StepperRow(
+                  label: '人数上限',
+                  value: _maxPlayers,
+                  min: 2,
+                  max: 12,
+                  onMinus: () => setState(() => _maxPlayers--),
+                  onPlus: () => setState(() => _maxPlayers++),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('锁定房间', style: TextStyle(color: AppColors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                            SizedBox(height: 2),
+                            Text('锁定后新玩家不能加入', style: TextStyle(color: AppColors.muted, fontSize: 11)),
+                          ],
+                        ),
+                      ),
+                      Switch(value: _locked, onChanged: (v) => setState(() => _locked = v)),
+                    ],
+                  ),
+                ),
+                label('板子配置'),
+                Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(color: AppColors.surface2, borderRadius: BorderRadius.circular(15)),
+                  child: Row(
+                    children: [
+                      _SegButton(
+                        label: '自动板子',
+                        active: !_manualMode,
+                        onTap: () => setState(() {
+                          _manualMode = false;
+                          _error = '';
+                        }),
+                      ),
+                      _SegButton(
+                        label: '手动板子',
+                        active: _manualMode,
+                        onTap: () => setState(() {
+                          _manualMode = true;
+                          _error = '';
+                        }),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                if (!_manualMode) ...[
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final k in kRoleOrder)
+                        if ((autoCountsMap[k] ?? 0) > 0)
+                          _BoardChip(label: kRoles[k]!.name, count: autoCountsMap[k]!),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    '自动板子 · 共 ${_n < 2 ? 2 : _n} 张：${boardText(autoCountsMap)}',
+                    style: const TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5),
+                  ),
+                ] else ...[
+                  for (final k in kRoleOrder)
+                    StepperRow(
+                      label: kRoles[k]!.name,
+                      sublabel: kRoles[k]!.en,
+                      value: _manual[k] ?? 0,
+                      min: 0,
+                      max: 12,
+                      onMinus: () => setState(() {
+                        _manual[k] = ((_manual[k] ?? 0) - 1).clamp(0, 12);
+                        _error = '';
+                      }),
+                      onPlus: () => setState(() {
+                        _manual[k] = ((_manual[k] ?? 0) + 1).clamp(0, 12);
+                        _error = '';
+                      }),
+                    ),
+                  const SizedBox(height: 8),
+                  Text(_manualSummary(), style: const TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5)),
+                ],
+                if (_error.isNotEmpty) ...[const SizedBox(height: 12), ErrorBanner(_error)],
+                const SizedBox(height: 20),
+                AppButton(label: '保存', loading: _saving, onTap: _saving ? null : _save),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BoardChip extends StatelessWidget {
+  const _BoardChip({required this.label, required this.count});
+  final String label;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+      decoration: BoxDecoration(color: AppColors.surface2, borderRadius: BorderRadius.circular(999)),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(text: label, style: const TextStyle(color: AppColors.gray, fontSize: 13)),
+            TextSpan(text: ' ×$count', style: const TextStyle(color: AppColors.white, fontSize: 13, fontWeight: FontWeight.w800)),
+          ],
+        ),
+      ),
+    );
+  }
+}

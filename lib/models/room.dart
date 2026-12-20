@@ -1,0 +1,220 @@
+int asInt(dynamic v, [int fallback = 0]) {
+  if (v is int) return v;
+  if (v is num) return v.toInt();
+  return int.tryParse('${v ?? ''}') ?? fallback;
+}
+
+int? asNullableInt(dynamic v) {
+  if (v == null) return null;
+  if (v is int) return v;
+  if (v is num) return v.toInt();
+  return int.tryParse('$v');
+}
+
+bool asBool(dynamic v, [bool fallback = false]) {
+  if (v is bool) return v;
+  if (v is num) return v != 0;
+  final s = '${v ?? ''}'.toLowerCase();
+  if (s == 'true' || s == '1') return true;
+  if (s == 'false' || s == '0') return false;
+  return fallback;
+}
+
+String asStr(dynamic v, [String fallback = '']) => v == null ? fallback : '$v';
+
+class PlayerRec {
+  PlayerRec({
+    required this.seat,
+    required this.name,
+    this.role,
+    this.alive = true,
+    this.joinedAt = 0,
+  });
+
+  final int seat;
+  final String name;
+  final String? role;
+  final bool alive;
+  final int joinedAt;
+
+  factory PlayerRec.fromJson(Map<String, dynamic> j) => PlayerRec(
+        seat: asInt(j['seat']),
+        name: asStr(j['name']),
+        role: j['role'] == null ? null : asStr(j['role']),
+        alive: asBool(j['alive'], true),
+        joinedAt: asInt(j['joinedAt']),
+      );
+}
+
+class BoardData {
+  BoardData({required this.roles, required this.counts});
+
+  final List<String> roles;
+  final Map<String, int> counts;
+
+  factory BoardData.fromJson(Map<String, dynamic> j) {
+    final roles = (j['roles'] as List? ?? const []).map((e) => '$e').toList();
+    final rawCounts = j['counts'];
+    final counts = <String, int>{};
+    if (rawCounts is Map) {
+      rawCounts.forEach((k, v) => counts['$k'] = asInt(v));
+    }
+    return BoardData(roles: roles, counts: counts);
+  }
+}
+
+class RoomSettings {
+  RoomSettings({this.manual});
+
+  /// null 表示自动板子；非 null 表示手动计数。
+  Map<String, int>? manual;
+
+  factory RoomSettings.fromJson(dynamic raw) {
+    if (raw is! Map) return RoomSettings();
+    final m = raw['manual'];
+    if (m is Map) {
+      final map = <String, int>{};
+      m.forEach((k, v) => map['$k'] = asInt(v));
+      return RoomSettings(manual: map);
+    }
+    return RoomSettings();
+  }
+}
+
+class GodRoom {
+  GodRoom({
+    required this.roomId,
+    required this.hostName,
+    required this.status,
+    required this.round,
+    required this.phase,
+    required this.line,
+    required this.winner,
+    required this.maxPlayers,
+    required this.locked,
+    required this.settings,
+    required this.board,
+    required this.playedAt,
+    required this.createdAt,
+    required this.updatedAt,
+    required this.players,
+  });
+
+  String roomId;
+  String hostName;
+  String status; // lobby | playing | finished
+  int round;
+  String phase; // lobby | night | day | over
+  String line;
+  String? winner; // null | wolf | good
+  int maxPlayers;
+  bool locked;
+  RoomSettings settings;
+  BoardData? board;
+  int? playedAt;
+  int createdAt;
+  int updatedAt;
+  List<PlayerRec> players;
+
+  bool get isLobby => status == 'lobby';
+  bool get isFinished => status == 'finished';
+  bool get isPlaying => status == 'playing';
+
+  factory GodRoom.fromJson(Map<String, dynamic> j) {
+    final players = (j['players'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => PlayerRec.fromJson(Map<String, dynamic>.from(e)))
+        .toList()
+      ..sort((a, b) => a.seat.compareTo(b.seat));
+    final board = j['board'];
+    return GodRoom(
+      roomId: asStr(j['roomId']),
+      hostName: asStr(j['hostName'], '上帝'),
+      status: asStr(j['status'], 'lobby'),
+      round: asInt(j['round']),
+      phase: asStr(j['phase'], 'lobby'),
+      line: asStr(j['line']),
+      winner: j['winner'] == null ? null : asStr(j['winner']),
+      maxPlayers: asInt(j['maxPlayers'], 12),
+      locked: asBool(j['locked']),
+      settings: RoomSettings.fromJson(j['settings']),
+      board: board is Map ? BoardData.fromJson(Map<String, dynamic>.from(board)) : null,
+      playedAt: asNullableInt(j['playedAt']),
+      createdAt: asInt(j['createdAt']),
+      updatedAt: asInt(j['updatedAt']),
+      players: players,
+    );
+  }
+}
+
+class PublicPlayer {
+  PublicPlayer({required this.seat, required this.name, required this.alive});
+
+  final int seat;
+  final String name;
+  final bool alive;
+
+  factory PublicPlayer.fromJson(Map<String, dynamic> j) => PublicPlayer(
+        seat: asInt(j['seat']),
+        name: asStr(j['name']),
+        alive: asBool(j['alive'], true),
+      );
+}
+
+class PlayerRoom {
+  PlayerRoom({
+    required this.roomId,
+    required this.status,
+    required this.round,
+    required this.phase,
+    required this.line,
+    required this.winner,
+    required this.seat,
+    required this.name,
+    required this.myRole,
+    required this.alive,
+    required this.playerCount,
+    required this.players,
+    required this.playedAt,
+    required this.updatedAt,
+  });
+
+  final String roomId;
+  final String status;
+  final int round;
+  final String phase;
+  final String line;
+  final String? winner;
+  final int seat;
+  final String name;
+  final String? myRole;
+  final bool alive;
+  final int playerCount;
+  final List<PublicPlayer> players;
+  final int? playedAt;
+  final int updatedAt;
+
+  factory PlayerRoom.fromJson(Map<String, dynamic> j) {
+    final players = (j['players'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => PublicPlayer.fromJson(Map<String, dynamic>.from(e)))
+        .toList()
+      ..sort((a, b) => a.seat.compareTo(b.seat));
+    return PlayerRoom(
+      roomId: asStr(j['roomId']),
+      status: asStr(j['status'], 'lobby'),
+      round: asInt(j['round']),
+      phase: asStr(j['phase'], 'lobby'),
+      line: asStr(j['line']),
+      winner: j['winner'] == null ? null : asStr(j['winner']),
+      seat: asInt(j['seat']),
+      name: asStr(j['name']),
+      myRole: j['myRole'] == null ? null : asStr(j['myRole']),
+      alive: asBool(j['alive'], true),
+      playerCount: asInt(j['playerCount']),
+      players: players,
+      playedAt: asNullableInt(j['playedAt']),
+      updatedAt: asInt(j['updatedAt']),
+    );
+  }
+}
