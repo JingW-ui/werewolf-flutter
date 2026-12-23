@@ -78,6 +78,24 @@ const Map<String, Role> kRoles = {
     cardAspect: 0.5493,
     brief: '每晚守护一名玩家使其免受狼人袭击，不能连续两晚守护同一人。',
   ),
+  'knight': Role(
+    key: 'knight',
+    name: '骑士',
+    en: 'Knight',
+    team: 'good',
+    card: 'assets/cards/knight.webp',
+    cardAspect: 0.6660,
+    brief: '好人阵营。白天投票前可翻牌决斗一名玩家：对方是狼人则对方出局，否则骑士出局。',
+  ),
+  'wolf_child': Role(
+    key: 'wolf_child',
+    name: '狼孩子',
+    en: 'Wolf Child',
+    team: 'good',
+    card: 'assets/cards/wolf_child.webp',
+    cardAspect: 0.6660,
+    brief: '开局属于好人阵营，首夜选择一名榜样；榜样出局后，下一夜变成狼人并加入狼队。',
+  ),
   'villager': Role(
     key: 'villager',
     name: '平民',
@@ -99,6 +117,8 @@ const List<String> kRoleOrder = [
   'witch',
   'hunter',
   'guard',
+  'knight',
+  'wolf_child',
   'villager',
 ];
 
@@ -189,6 +209,7 @@ List<NightStep> nightSteps(Map<String, int> counts) {
     steps.add(NightStep(role: 'werewolf', open: 'wolf_open', close: 'wolf_close', label: label));
   }
   const rest = [
+    NightStep(role: 'wolf_child', open: 'wolf_child_open', close: 'wolf_child_close', label: '狼孩子'),
     NightStep(role: 'seer', open: 'seer_open', close: 'seer_close', label: '预言家'),
     NightStep(role: 'witch', open: 'witch_open', close: 'witch_close', label: '女巫'),
     NightStep(role: 'guard', open: 'guard_open', close: 'guard_close', label: '守卫'),
@@ -226,8 +247,11 @@ List<CueStep> buildSteps(Map<String, int> counts) {
   steps.addAll(const [
     CueStep(key: 'day_break', text: '天亮了', narr: 'day_break', phase: 'day'),
     CueStep(key: 'speak', text: '请发言', narr: 'speak', phase: 'day'),
-    CueStep(key: 'vote', text: '请投票', narr: 'vote', phase: 'day'),
   ]);
+  if ((counts['knight'] ?? 0) > 0) {
+    steps.add(const CueStep(key: 'knight_duel', role: 'knight', text: '骑士可发动决斗', narr: 'knight_duel', phase: 'day'));
+  }
+  steps.add(const CueStep(key: 'vote', text: '请投票', narr: 'vote', phase: 'day'));
   return steps;
 }
 

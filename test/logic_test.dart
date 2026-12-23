@@ -48,6 +48,22 @@ void main() {
       final steps = buildSteps({'white_wolf_king': 1, 'seer': 1, 'villager': 1});
       expect(steps.any((s) => s.text == '狼人 / 白狼王请睁眼'), isTrue);
     });
+
+    test('狼孩子首夜步骤与骑士决斗步骤按板子出现', () {
+      final steps = buildSteps({'werewolf': 1, 'wolf_child': 1, 'knight': 1, 'villager': 1});
+      final texts = steps.map((s) => s.text).toList();
+      expect(texts, containsAll(['狼孩子请睁眼', '狼孩子请闭眼', '骑士可发动决斗']));
+      expect(texts.indexOf('狼孩子请睁眼'), greaterThan(texts.indexOf('狼人请闭眼')));
+      expect(texts.indexOf('狼孩子请睁眼'), lessThan(texts.indexOf('天亮了')));
+      expect(texts.indexOf('骑士可发动决斗'), greaterThan(texts.indexOf('请发言')));
+      expect(texts.indexOf('骑士可发动决斗'), lessThan(texts.indexOf('请投票')));
+
+      final noKnight = buildSteps({'werewolf': 1, 'villager': 1}).map((s) => s.text).toList();
+      expect(noKnight.contains('骑士可发动决斗'), isFalse);
+      expect(noKnight.contains('狼孩子请睁眼'), isFalse);
+      expect(kRoles['knight']!.team, 'good');
+      expect(kRoles['wolf_child']!.team, 'good');
+    });
   });
 
   test('随机昵称池与网页版一致（259 个且不重复）', () {
