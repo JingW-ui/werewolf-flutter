@@ -135,7 +135,7 @@ class GodRoom {
       phase: asStr(j['phase'], 'lobby'),
       line: asStr(j['line']),
       winner: j['winner'] == null ? null : asStr(j['winner']),
-      maxPlayers: asInt(j['maxPlayers'], 12),
+      maxPlayers: asInt(j['maxPlayers'], 20),
       locked: asBool(j['locked']),
       settings: RoomSettings.fromJson(j['settings']),
       board: board is Map ? BoardData.fromJson(Map<String, dynamic>.from(board)) : null,

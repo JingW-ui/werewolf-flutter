@@ -321,7 +321,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     if (manual != null) {
       var total = 0;
       for (final k in kRoleOrder) {
-        total += (manual[k] ?? 0).clamp(0, 12);
+        total += (manual[k] ?? 0).clamp(0, kMaxPlayers);
       }
       final roles = manualToRoles(manual, n);
       if (roles == null) {
@@ -1598,10 +1598,10 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     final savedManual = r.settings.manual;
     if (savedManual != null) {
       for (final k in kRoleOrder) {
-        _manual[k] = (savedManual[k] ?? 0).clamp(0, 12);
+        _manual[k] = (savedManual[k] ?? 0).clamp(0, kMaxPlayers);
       }
     }
-    _maxPlayers = r.maxPlayers.clamp(2, 12);
+    _maxPlayers = r.maxPlayers.clamp(kMinPlayers, kMaxPlayers);
     _locked = r.locked;
   }
 
@@ -1628,8 +1628,8 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   Future<void> _save() async {
     if (_saving) return;
     final hostName = _hostName.text.trim().isEmpty ? '上帝' : _hostName.text.trim();
-    if (_maxPlayers < 2 || _maxPlayers > 12) {
-      setState(() => _error = '房间人数上限需在 2–12 之间');
+    if (_maxPlayers < kMinPlayers || _maxPlayers > kMaxPlayers) {
+      setState(() => _error = '房间人数上限需在 $kMinPlayers–$kMaxPlayers 之间');
       return;
     }
     if (_maxPlayers < _n) {
@@ -1724,8 +1724,8 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                       StepperRow(
                         label: '人数上限',
                         value: _maxPlayers,
-                        min: 2,
-                        max: 12,
+                        min: kMinPlayers,
+                        max: kMaxPlayers,
                         onMinus: () => setState(() => _maxPlayers--),
                         onPlus: () => setState(() => _maxPlayers++),
                       ),
@@ -1795,13 +1795,13 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                             sublabel: kRoles[k]!.en,
                             value: _manual[k] ?? 0,
                             min: 0,
-                            max: 12,
+                            max: kMaxPlayers,
                             onMinus: () => setState(() {
-                              _manual[k] = ((_manual[k] ?? 0) - 1).clamp(0, 12);
+                              _manual[k] = ((_manual[k] ?? 0) - 1).clamp(0, kMaxPlayers);
                               _error = '';
                             }),
                             onPlus: () => setState(() {
-                              _manual[k] = ((_manual[k] ?? 0) + 1).clamp(0, 12);
+                              _manual[k] = ((_manual[k] ?? 0) + 1).clamp(0, kMaxPlayers);
                               _error = '';
                             }),
                           ),

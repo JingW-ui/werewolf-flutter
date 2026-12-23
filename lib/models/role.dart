@@ -123,7 +123,7 @@ const List<String> kRoleOrder = [
 ];
 
 const int kMinPlayers = 2;
-const int kMaxPlayers = 12;
+const int kMaxPlayers = 20;
 
 const Map<int, List<String>> kPresets = {
   2: ['werewolf', 'villager'],
@@ -137,6 +137,14 @@ const Map<int, List<String>> kPresets = {
   10: ['werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'guard', 'villager', 'villager', 'villager'],
   11: ['werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'guard', 'villager', 'villager', 'villager', 'villager'],
   12: ['werewolf', 'werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'guard', 'villager', 'villager', 'villager', 'villager'],
+  13: ['werewolf', 'werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'guard', 'villager', 'villager', 'villager', 'villager', 'villager'],
+  14: ['werewolf', 'werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'guard', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager'],
+  15: ['werewolf', 'werewolf', 'werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'guard', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager'],
+  16: ['werewolf', 'werewolf', 'werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'guard', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager'],
+  17: ['werewolf', 'werewolf', 'werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'guard', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager'],
+  18: ['werewolf', 'werewolf', 'werewolf', 'werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'guard', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager'],
+  19: ['werewolf', 'werewolf', 'werewolf', 'werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'guard', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager'],
+  20: ['werewolf', 'werewolf', 'werewolf', 'werewolf', 'werewolf', 'werewolf', 'seer', 'witch', 'hunter', 'guard', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager', 'villager'],
 };
 
 int clampPlayers(int n) => n.clamp(kMinPlayers, kMaxPlayers);
@@ -160,7 +168,7 @@ List<String>? manualToRoles(Map<String, int>? manual, int n) {
   if (manual == null) return null;
   final arr = <String>[];
   for (final key in kRoleOrder) {
-    final v = (manual[key] ?? 0).clamp(0, 12);
+    final v = (manual[key] ?? 0).clamp(0, kMaxPlayers);
     for (var i = 0; i < v; i++) {
       arr.add(key);
     }

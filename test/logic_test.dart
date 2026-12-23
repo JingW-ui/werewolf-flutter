@@ -5,7 +5,7 @@ import 'package:werewolf_flutter/models/role.dart';
 
 void main() {
   group('板子规则', () {
-    test('2-12 人自动板子都合法且人数匹配', () {
+    test('2-20 人自动板子都合法且人数匹配', () {
       for (var n = kMinPlayers; n <= kMaxPlayers; n++) {
         final roles = autoRoles(n);
         final check = checkBoard(roles, n);
@@ -19,6 +19,9 @@ void main() {
       expect(autoRoles(12).where((r) => r == 'werewolf').length, 4);
       expect(autoRoles(12).contains('guard'), isTrue);
       expect(autoRoles(4).contains('guard'), isFalse);
+      expect(autoRoles(20).where((r) => r == 'werewolf').length, 6);
+      expect(autoRoles(20).where((r) => r == 'villager').length, 10);
+      expect(autoRoles(20).contains('guard'), isTrue);
     });
 
     test('手动板子必须总人数匹配、至少一狼且不能全狼', () {
