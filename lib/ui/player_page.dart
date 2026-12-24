@@ -24,7 +24,7 @@ const ColorFilter _kGrayscale = ColorFilter.matrix(<double>[
 
 const Map<String, String> _joinErrors = {
   'name_required': '请先填一个昵称',
-  'bad_room': '房间号是 4 位字母 / 数字',
+  'bad_room': '房间号是 4 位数字',
   'room_not_found': '房间不存在，检查一下房间号',
   'room_expired': '房间不存在或已过期',
   'room_locked': '房间已锁定，暂时不能加入了',
@@ -216,7 +216,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     final room = normRoom(_roomController.text);
     final name = _nameController.text.trim();
     if (room.length != 4) {
-      _setState(() => _joinError = '房间号是 4 位字母 / 数字');
+      _setState(() => _joinError = '房间号是 4 位数字');
       return;
     }
     if (name.isEmpty) {
@@ -501,7 +501,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
           const SizedBox(height: 8),
           Center(
             child: Text(
-              _roomLocked ? '房间号已带入，确认昵称即可' : '输入上帝屏幕上的 4 位房间号',
+              _roomLocked ? '房间号已带入，确认昵称即可' : '输入上帝屏幕上的 4 位数字房间号',
               style: const TextStyle(color: AppColors.muted, fontSize: 13),
             ),
           ),
@@ -550,15 +550,16 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
             controller: _roomController,
             focusNode: _roomFocus,
             textAlign: TextAlign.center,
-            textCapitalization: TextCapitalization.characters,
+            keyboardType: TextInputType.number,
+            autocorrect: false,
+            enableSuggestions: false,
             textInputAction: TextInputAction.next,
             maxLength: 4,
             inputFormatters: [
               TextInputFormatter.withFunction((oldValue, newValue) {
-                final norm = normRoom(newValue.text);
-                return TextSelection.collapsed(offset: norm.length) == newValue.selection
-                    ? newValue.copyWith(text: norm)
-                    : newValue.copyWith(text: norm, selection: TextSelection.collapsed(offset: norm.length));
+                final raw = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
+                final norm = raw.length > 4 ? raw.substring(0, 4) : raw;
+                return newValue.copyWith(text: norm, selection: TextSelection.collapsed(offset: norm.length));
               }),
             ],
             style: const TextStyle(
