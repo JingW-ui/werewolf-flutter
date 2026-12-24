@@ -57,6 +57,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
 
   bool _restoring = false;
   bool _creating = false;
+  bool _reopening = false;
   String _createError = '';
   String _netText = '';
   bool _disposed = false;
@@ -261,7 +262,9 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     if (_polling || _roomId.isEmpty || _godToken.isEmpty || _disposed) return;
     _polling = true;
     final useVersion = _failCount > 0 ? null : _version;
+    final pollRoomId = _roomId;
     final j = await _api.state(_roomId, _godToken, v: useVersion);
+    if (pollRoomId != _roomId) return; // 已切到新房间，丢弃旧房间的延迟响应
     _polling = false;
     if (!mounted || _disposed) return;
 
@@ -775,6 +778,63 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     await _resetRoomNow();
   }
 
+  /// 重开房间：旧房间作废（清掉旧身份），创建一个全新房间并回到大厅展示二维码，玩家重新扫码入座
+  Future<void> _doReopen() async {
+    final old = _room;
+    if (old == null || _reopening) return;
+    final ok = await showAppConfirm(
+      context,
+      title: '重开房间？',
+      message: '将创建新房间并生成新二维码，当前房间作废，玩家需要重新扫码入座。',
+      confirmText: '重开',
+    );
+    if (!ok || !mounted) return;
+    _reopening = true;
+    final oldRoomId = _roomId;
+    final oldToken = _godToken;
+    final name = old.hostName.trim().isNotEmpty
+        ? old.hostName.trim()
+        : (_hostNameController.text.trim().isEmpty ? '上帝' : _hostNameController.text.trim());
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _cancelStepSync();
+    _narrToken++;
+    _narrating = false;
+    unawaited(_audio.stopSeq());
+    unawaited(_audio.ambientStop());
+    showAppToast(context, '正在重开房间…', ms: 4000);
+    // 旧房间先重置，避免旧玩家手机继续显示上一局身份；失败不阻塞新房间创建
+    try {
+      await _api.action(oldRoomId, oldToken, 'reset');
+    } catch (_) {}
+    if (!mounted || _disposed) return;
+    final j = await _api.create(name);
+    _reopening = false;
+    if (!mounted || _disposed) return;
+    if (j['ok'] == true && j['roomId'] != null && j['godToken'] != null) {
+      _audio.unlock();
+      _roomId = asStr(j['roomId']).toUpperCase();
+      _godToken = asStr(j['godToken']);
+      _setState(() {
+        _room = j['room'] is Map ? GodRoom.fromJson(Map<String, dynamic>.from(j['room'])) : null;
+        _version = j['version'] is num ? asInt(j['version']) : null;
+        _poisonMode = false;
+        _failCount = 0;
+        _netText = '';
+        _polling = false;
+        _qrCollapsed = false;
+        _qrTouched = false;
+      });
+      await WwStorage.saveHost(HostSession(roomId: _roomId, godToken: _godToken));
+      if (!mounted || _disposed) return;
+      showAppToast(context, '已重开房间，请让玩家重新扫码入座', ms: 3200);
+      _enterMain();
+    } else {
+      showAppToast(context, '重开失败：${errorText(j)}', ms: 3600);
+      if (_room != null) _startPolling();
+    }
+  }
+
   Future<void> _doFinish(String winner) async {
     final isWolf = winner == 'wolf';
     final ok = await showAppConfirm(
@@ -1081,6 +1141,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
               _SheetMenuItem(label: '狼人胜利', onTap: () => Navigator.pop(ctx, 'finish_wolf')),
               _SheetMenuItem(label: '好人胜利', onTap: () => Navigator.pop(ctx, 'finish_good')),
               divider(),
+              _SheetMenuItem(label: '重开房间（重新扫码）', muted: true, onTap: () => Navigator.pop(ctx, 'reopen')),
               _SheetMenuItem(label: '回到大厅', muted: true, onTap: () => Navigator.pop(ctx, 'reset')),
             ],
           ),
@@ -1103,6 +1164,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
         await _doFinish('wolf');
       case 'finish_good':
         await _doFinish('good');
+      case 'reopen':
+        await _doReopen();
       case 'reset':
         await _doReset();
     }
