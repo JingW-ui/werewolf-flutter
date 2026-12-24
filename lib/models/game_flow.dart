@@ -434,15 +434,7 @@ List<CueStep> buildFlowSteps(Map<String, int> counts, GameState g, List<FlowPlay
   }
 
   steps.add(const CueStep(key: 'day_break', text: '天亮了', narr: 'day_break', phase: 'day'));
-  if (g.dawn.resolved && g.dawn.round == g.round && g.dawn.text.isNotEmpty) {
-    final peaceful = g.dawn.deaths.isEmpty;
-    steps.add(CueStep(
-      key: 'dawn_report',
-      text: g.dawn.text,
-      narr: peaceful ? 'peaceful_night' : '',
-      phase: 'day',
-    ));
-  }
+  // 天亮结算与昨晚结果合并为同一屏，由天亮面板展示并在播报时连读
   steps.add(const CueStep(key: 'speak', text: '请发言', narr: 'speak', phase: 'day'));
   if ((counts['knight'] ?? 0) > 0) {
     steps.add(const CueStep(
@@ -678,4 +670,130 @@ KnightOutcome? knightDuel(GameState g, List<FlowPlayer> players, int targetSeat)
     knightSeat: knight.seat,
     wolfChildTurned: turned,
   );
+}
+
+class HistoryNode {
+  const HistoryNode({
+    required this.round,
+    required this.phase,
+    required this.role,
+    required this.label,
+    required this.value,
+    this.detail = '',
+  });
+
+  final int round;
+  final String phase; // night | dawn | day
+  final String role;
+  final String label;
+  final String value;
+  final String detail;
+}
+
+/// 历史主要节点：按回合汇总每夜行动、天亮结果与骑士决斗（与网页端 historyNodes 保持一致）。
+List<HistoryNode> historyNodes(GameState g, List<FlowPlayer> players) {
+  final out = <HistoryNode>[];
+  final histByRound = <int, Map<String, dynamic>>{};
+  var maxRound = g.round;
+  for (final h in g.history) {
+    final r = _gi(h['round']);
+    histByRound[r] = h;
+    if (r > maxRound) maxRound = r;
+  }
+  bool boardHas(String role) => players.any((p) => p.role == role);
+
+  for (var r = 1; r <= maxRound; r++) {
+    final h = histByRound[r];
+    final live = h == null && r == g.round;
+    if (h == null && !live) continue;
+    final c = g.cur;
+    final nodes = <HistoryNode>[];
+    void add(String role, String label, String value) {
+      nodes.add(HistoryNode(round: r, phase: 'night', role: role, label: label, value: value));
+    }
+
+    final guardTarget = h != null ? _gni(h['guardTarget']) : (c.guardDone ? c.guardTarget : null);
+    if (guardTarget != null) add('guard', '守卫', '守护 $guardTarget 号');
+    if (h != null || c.wolfDone) {
+      final wt = h != null ? _gni(h['wolfTarget']) : c.wolfTarget;
+      add('wolf', '狼队', wt != null ? '袭击 $wt 号' : '空刀');
+    }
+    if (g.wolfChildDecidedRound == r && g.wolfChildDecidedRound > 0) {
+      add('wolf_child', '狼孩子', g.wolfChildModel != null ? '榜样 ${g.wolfChildModel} 号' : '未选榜样');
+    }
+    Map<String, dynamic>? chk;
+    for (final x in g.checks) {
+      if (_gi(x['round']) == r) {
+        chk = x;
+        break;
+      }
+    }
+    if (chk != null && chk['seat'] != null) {
+      final seat = _gni(chk['seat'])!;
+      add('seer', '预言家', '查验 $seat 号 · ${_gs(chk['result']) == 'wolf' ? '狼人' : '好人'}');
+    } else if (live && c.seerDone && c.seerTarget != null) {
+      add('seer', '预言家', '查验 ${c.seerTarget} 号 · ${c.seerResult == 'wolf' ? '狼人' : '好人'}');
+    }
+    final witchHas = boardHas('witch') ||
+        (h != null && (_gb(h['saved']) || _gni(h['poisoned']) != null)) ||
+        (live && c.witchDone && (c.witchSave || c.witchPoison != null));
+    if (witchHas) {
+      var wv = '';
+      if (h != null) {
+        final saved = _gb(h['saved']);
+        final wt = _gni(h['wolfTarget']);
+        final poisoned = _gni(h['poisoned']);
+        if (saved && wt != null) {
+          wv = '解药救 $wt 号';
+        } else if (poisoned != null) {
+          wv = '毒药 $poisoned 号';
+        } else if (boardHas('witch')) {
+          wv = '不用药';
+        }
+      } else if (c.witchDone) {
+        if (c.witchSave && c.wolfTarget != null) {
+          wv = '解药救 ${c.wolfTarget} 号';
+        } else if (!c.witchSave && c.witchPoison != null) {
+          wv = '毒药 ${c.witchPoison} 号';
+        } else {
+          wv = '不用药';
+        }
+      }
+      if (wv.isNotEmpty) add('witch', '女巫', wv);
+    }
+    if (h != null) {
+      final detail = (h['notes'] as List? ?? const []).map((e) => '$e').join(' · ');
+      nodes.add(HistoryNode(
+        round: r,
+        phase: 'dawn',
+        role: 'dawn',
+        label: '天亮',
+        value: _gs(h['text']),
+        detail: detail,
+      ));
+    }
+    final rawDuel = h?['duel'];
+    Map<String, dynamic>? duel = rawDuel is Map ? Map<String, dynamic>.from(rawDuel) : null;
+    if (duel == null && g.day.round == r && g.day.knightDone && g.day.knightTarget != null) {
+      duel = {
+        'target': g.day.knightTarget,
+        'result': g.day.knightResult,
+      };
+    }
+    if (duel != null) {
+      final target = _gni(duel['target']);
+      final res = _gs(duel['result']);
+      if (target != null) {
+        nodes.add(HistoryNode(
+          round: r,
+          phase: 'day',
+          role: 'knight',
+          label: '骑士',
+          value: '决斗 $target 号 · ${res == 'win' ? '对方出局' : '骑士出局'}',
+        ));
+      }
+    }
+    out.addAll(nodes);
+  }
+  return out;
 }

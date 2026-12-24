@@ -352,5 +352,46 @@ void main() {
       expect(steps.any((s) => s.action == 'seer'), isTrue);
       expect(steps.any((s) => s.action == 'witch'), isTrue);
     });
+
+    test('天亮结果不再作为独立步骤，历史节点汇总每晚行动与骑士决斗', () {
+      final g = GameState.initial(_counts());
+      final steps = buildFlowSteps(_counts(), g, _players());
+      expect(steps.any((s) => s.key == 'dawn_report'), isFalse);
+      expect(steps.where((s) => s.key == 'day_break').length, 1);
+      expect(steps.indexWhere((s) => s.key == 'day_break') + 1,
+          steps.indexWhere((s) => s.key == 'speak'));
+
+      g.cur
+        ..guardDone = true
+        ..guardTarget = 5
+        ..wolfDone = true
+        ..wolfTarget = 6
+        ..wolfChildDone = true
+        ..seerDone = true
+        ..seerTarget = 3
+        ..seerResult = 'wolf'
+        ..witchDone = true
+        ..witchSave = true;
+      g.wolfChildModel = 8;
+      g.wolfChildDecidedRound = 1;
+      g.checks.add({'round': 1, 'seat': 3, 'result': 'wolf'});
+      resolveDawn(g, _players());
+      var nodes = historyNodes(g, _players());
+      expect(nodes.any((n) => n.role == 'guard' && n.value == '守护 5 号'), isTrue);
+      expect(nodes.any((n) => n.role == 'wolf' && n.value == '袭击 6 号'), isTrue);
+      expect(nodes.any((n) => n.role == 'wolf_child' && n.value == '榜样 8 号'), isTrue);
+      expect(nodes.any((n) => n.role == 'seer' && n.value == '查验 3 号 · 狼人'), isTrue);
+      expect(nodes.any((n) => n.role == 'witch' && n.value == '解药救 6 号'), isTrue);
+      final dawn = nodes.firstWhere((n) => n.phase == 'dawn');
+      expect(dawn.value, g.dawn.text);
+
+      g.day.knightDone = true;
+      g.day.knightTarget = 2;
+      g.day.knightResult = 'win';
+      g.day.round = 1;
+      g.history.last['duel'] = {'target': 2, 'result': 'win'};
+      nodes = historyNodes(g, _players());
+      expect(nodes.any((n) => n.role == 'knight' && n.value == '决斗 2 号 · 对方出局'), isTrue);
+    });
   });
 }

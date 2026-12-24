@@ -16,6 +16,7 @@ class PlayerSession {
 class WwStorage {
   static const _hostKey = 'ww_host_v1';
   static const _playerLastRoomKey = 'ww_player_last_room';
+  static const _autoNarrKey = 'ww_auto_narr';
 
   static String _playerKey(String roomId) => 'ww_player_v1_$roomId';
 
@@ -37,6 +38,23 @@ class WwStorage {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('${_hostKey}_room');
     await prefs.remove('${_hostKey}_token');
+  }
+
+  /// 自动播报开关（默认开启）
+  static Future<bool> loadAutoNarrate() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getString(_autoNarrKey) != '0';
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<void> saveAutoNarrate(bool on) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_autoNarrKey, on ? '1' : '0');
+    } catch (_) {}
   }
 
   static Future<String?> loadLastPlayerRoom() async {
