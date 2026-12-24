@@ -665,13 +665,12 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   Widget _buildCard(PlayerRoom s) {
     final role = kRoles[s.myRole]!;
     final dead = !s.alive;
-    final finished = s.status == 'finished';
-    final line = s.line.trim().isEmpty ? (s.phase == 'night' ? '夜晚' : '白天') : s.line;
+    final winner = s.status == 'finished' ? (s.winner == 'wolf' ? '狼人胜利' : '好人胜利') : null;
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final maxW = constraints.maxWidth * 0.74;
-        final maxH = constraints.maxHeight * 0.56;
+        final maxW = constraints.maxWidth * 0.9;
+        final maxH = math.max(120.0, constraints.maxHeight - 60);
         final boxAspect = role.cardAspect;
         var cardH = maxH;
         var cardW = cardH * boxAspect;
@@ -698,79 +697,24 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                 ],
               ),
             ),
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 38,
-              child: Center(
-                child: finished
-                    ? Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 7),
-                        decoration: BoxDecoration(color: AppColors.white, borderRadius: BorderRadius.circular(999)),
-                        child: Text(
-                          s.winner == 'wolf' ? '狼人胜利' : '好人胜利',
-                          style: const TextStyle(color: AppColors.black, fontSize: 15, fontWeight: FontWeight.w800, letterSpacing: 1),
-                        ),
-                      )
-                    : AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 180),
-                        child: Text(
-                          line,
-                          key: ValueKey(line),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: AppColors.gray, fontSize: 14, fontWeight: FontWeight.w600, letterSpacing: 1.5),
-                        ),
-                      ),
-              ),
-            ),
+            const SizedBox(height: 8),
             Expanded(
               child: Center(
                 child: GestureDetector(
                   onTap: _tapCard,
                   behavior: HitTestBehavior.opaque,
-                  child: _buildFlipCard(role, cardW, cardH, dead),
+                  child: _buildFlipCard(role, cardW, cardH, dead, winner),
                 ),
               ),
             ),
-            SizedBox(
-              height: 124,
-              child: Center(
-                child: AnimatedOpacity(
-                  opacity: _flipped ? 1 : 0,
-                  duration: const Duration(milliseconds: 180),
-                  child: IgnorePointer(
-                    ignoring: !_flipped,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 30),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            role.name,
-                            style: const TextStyle(color: AppColors.white, fontSize: 27, fontWeight: FontWeight.w800, letterSpacing: 2),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            role.brief,
-                            textAlign: TextAlign.center,
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: AppColors.gray, fontSize: 13, height: 1.55),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 14),
           ],
         );
       },
     );
   }
 
-  Widget _buildFlipCard(Role role, double w, double h, bool dead) {
+  Widget _buildFlipCard(Role role, double w, double h, bool dead, String? winner) {
     return AnimatedBuilder(
       animation: _flipController,
       builder: (context, _) {
@@ -817,6 +761,25 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
                           child: const Text(
                             '已出局',
                             style: TextStyle(color: AppColors.black, fontSize: 24, fontWeight: FontWeight.w900, letterSpacing: 4),
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (winner != null)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 16,
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+                          decoration: BoxDecoration(
+                            color: const Color(0xCC000000),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            winner,
+                            style: const TextStyle(color: AppColors.white, fontSize: 14, fontWeight: FontWeight.w700, letterSpacing: 2),
                           ),
                         ),
                       ),
