@@ -235,6 +235,7 @@ class CueStep {
     required this.phase,
     this.narr = '',
     this.role,
+    this.action,
   });
 
   final String key;
@@ -242,6 +243,9 @@ class CueStep {
   final String phase;
   final String narr;
   final String? role;
+
+  /// 需要上帝操作的步骤类型：guard / wolf / wolf_child / seer / witch / knight。
+  final String? action;
 }
 
 List<CueStep> buildSteps(Map<String, int> counts) {

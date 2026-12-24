@@ -1,3 +1,5 @@
+import 'game_flow.dart';
+
 int asInt(dynamic v, [int fallback = 0]) {
   if (v is int) return v;
   if (v is num) return v.toInt();
@@ -34,7 +36,7 @@ class PlayerRec {
   final int seat;
   final String name;
   final String? role;
-  final bool alive;
+  bool alive;
   final int joinedAt;
 
   factory PlayerRec.fromJson(Map<String, dynamic> j) => PlayerRec(
@@ -98,6 +100,7 @@ class GodRoom {
     required this.createdAt,
     required this.updatedAt,
     required this.players,
+    this.game,
   });
 
   String roomId;
@@ -111,6 +114,7 @@ class GodRoom {
   bool locked;
   RoomSettings settings;
   BoardData? board;
+  GameState? game;
   int? playedAt;
   int createdAt;
   int updatedAt;
@@ -127,6 +131,7 @@ class GodRoom {
         .toList()
       ..sort((a, b) => a.seat.compareTo(b.seat));
     final board = j['board'];
+    final counts = board is Map ? BoardData.fromJson(Map<String, dynamic>.from(board)).counts : const <String, int>{};
     return GodRoom(
       roomId: asStr(j['roomId']),
       hostName: asStr(j['hostName'], '上帝'),
@@ -139,6 +144,7 @@ class GodRoom {
       locked: asBool(j['locked']),
       settings: RoomSettings.fromJson(j['settings']),
       board: board is Map ? BoardData.fromJson(Map<String, dynamic>.from(board)) : null,
+      game: j['game'] is Map ? GameState.fromJson(j['game'], counts) : null,
       playedAt: asNullableInt(j['playedAt']),
       createdAt: asInt(j['createdAt']),
       updatedAt: asInt(j['updatedAt']),

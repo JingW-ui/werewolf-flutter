@@ -7,6 +7,7 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../config.dart';
+import '../models/game_flow.dart';
 import '../models/role.dart';
 import '../models/room.dart';
 import '../services/api.dart';
@@ -52,6 +53,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   Map<String, dynamic>? _syncPayload;
   int _syncAttempt = 0;
   bool _syncFailToastShown = false;
+  bool _flowSending = false; // 同一时间只允许一个 flow 请求在途，避免乱序覆盖
 
   bool _restoring = false;
   bool _creating = false;
@@ -65,6 +67,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   bool _wakeBroken = false;
   bool _leaving = false;
   bool _allowLeave = false;
+  bool _poisonMode = false;
+  bool _gameFreshScheduled = false;
 
   int get _playerCount => _room?.players.length ?? 0;
 
@@ -195,11 +199,14 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     });
     unawaited(_updateWake(true));
     final r = _room;
-    if (r != null && r.status == 'playing' && _audio.currentAmbient.isEmpty) {
-      final pos = _currentPos();
-      final night = pos.steps[pos.idx].phase == 'night';
-      unawaited(_audio.ambientStart(night ? 'night_ambience' : 'day_ambient', night ? kNightVol : kDayVol));
-      _setState(() {});
+    if (r != null && r.status == 'playing') {
+      _ensureGameFresh();
+      if (_audio.currentAmbient.isEmpty) {
+        final pos = _currentPos();
+        final night = pos.steps[pos.idx].phase == 'night';
+        unawaited(_audio.ambientStart(night ? 'night_ambience' : 'day_ambient', night ? kNightVol : kDayVol));
+        _setState(() {});
+      }
     }
     _startPolling();
   }
@@ -219,6 +226,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
       _godToken = '';
       _room = null;
       _version = null;
+      _poisonMode = false;
       _failCount = 0;
       _netText = '';
       _polling = false;
@@ -271,6 +279,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
         unawaited(_flushStepSync(_pending));
       }
       _schedulePoll(_pollDelayFor(0));
+      _ensureGameFresh();
     } else if (j['error'] == 'room_not_found' || j['error'] == 'room_expired' || j['error'] == 'invalid_token') {
       if (mounted) showAppToast(context, '房间已失效，请重新创建', ms: 4000);
       await _resetToCreate();
@@ -292,6 +301,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
         _applyRoom(j);
         _netText = '';
       });
+      _ensureGameFresh();
     }
   }
 
@@ -340,10 +350,62 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     return _CurrentBoard(valid: true, roles: ar, counts: countsOf(ar), source: 'auto');
   }
 
-  ({List<CueStep> steps, int idx}) _currentPos() {
+  List<FlowPlayer> _flowPlayers() {
+    return (_room?.players ?? const <PlayerRec>[])
+        .map((p) => FlowPlayer(seat: p.seat, role: p.role, alive: p.alive))
+        .toList();
+  }
+
+  List<PlayerRec> _alivePlayersSorted() {
+    return (_room?.players ?? const <PlayerRec>[]).where((p) => p.alive).toList()
+      ..sort((a, b) => a.seat.compareTo(b.seat));
+  }
+
+  int? _witchSeat() {
+    for (final p in _room?.players ?? const <PlayerRec>[]) {
+      if (p.alive && p.role == 'witch') return p.seat;
+    }
+    return null;
+  }
+
+  bool _canWitchSave(GameState g) {
+    if (!g.antidote || g.cur.wolfTarget == null) return false;
+    if (!g.rules.witchSelfSave && _witchSeat() == g.cur.wolfTarget) return false;
+    return true;
+  }
+
+  GameState _ensureGame({bool force = false}) {
     final r = _room;
     final counts = r?.board?.counts ?? const <String, int>{};
-    final steps = buildSteps(counts);
+    if (r == null) return GameState.initial(counts);
+    if (force || r.game == null) {
+      final g = GameState.initial(counts);
+      if (r.round > 1) g.resetNight(r.round);
+      r.game = g;
+      return g;
+    }
+    return r.game!;
+  }
+
+  /// 发牌/恢复后如果服务端还没有 game，本地初始化并在当前帧后补同步。
+  void _ensureGameFresh() {
+    final r = _room;
+    if (r == null || r.status != 'playing' || r.game != null) return;
+    _ensureGame();
+    if (_gameFreshScheduled) return;
+    _gameFreshScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _gameFreshScheduled = false;
+      if (!mounted || _disposed) return;
+      if (_room?.status == 'playing' && _room?.game != null) _queueFlowSync();
+    });
+  }
+
+  ({List<CueStep> steps, int idx}) _currentPos() {
+    final r = _room;
+    final g = _ensureGame();
+    final counts = r?.board?.counts ?? const <String, int>{};
+    final steps = buildFlowSteps(counts, g, _flowPlayers());
     final line = (r?.line ?? '').trim();
     var idx = 0;
     for (var i = 0; i < steps.length; i++) {
@@ -353,6 +415,29 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
       }
     }
     return (steps: steps, idx: idx);
+  }
+
+  /// 统一流程同步：phase/round/line + 完整 game + 可选出局座位，一步原子提交。
+  void _queueFlowSync({List<int>? deaths}) {
+    final r = _room;
+    if (r == null || r.status != 'playing') return;
+    final g = _ensureGame();
+    final pos = _currentPos();
+    final st = pos.steps[pos.idx];
+    final my = ++_stepSeq;
+    _pending = my;
+    _syncPayload = <String, dynamic>{
+      'phase': st.phase,
+      'round': r.round < 1 ? 1 : r.round,
+      'line': st.text,
+      'game': g.toJson(),
+      if (deaths != null && deaths.isNotEmpty) 'deaths': deaths,
+    };
+    _syncAttempt = 0;
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    // 在途期间的新改动只保留最新快照，等当前请求结束后再发，保证服务端顺序。
+    if (!_flowSending) unawaited(_flushStepSync(my));
   }
 
   void _cancelStepSync() {
@@ -366,7 +451,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   }
 
   Future<void> _flushStepSync(int my) async {
-    if (_pending != my) return;
+    if (_flowSending || _pending != my) return;
     final r = _room;
     if (r == null || r.status != 'playing') {
       _pending = 0;
@@ -377,8 +462,15 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
       _pending = 0;
       return;
     }
-    final j = await _api.action(_roomId, _godToken, 'phase', payload);
-    if (!mounted || _disposed || _pending != my) return;
+    _flowSending = true;
+    final j = await _api.action(_roomId, _godToken, 'flow', payload);
+    _flowSending = false;
+    if (!mounted || _disposed) return;
+    // 在途期间本地又有更新：丢弃旧响应，立刻把最新状态发出去
+    if (_pending != my) {
+      if (_room?.status == 'playing') unawaited(_flushStepSync(_pending));
+      return;
+    }
     if (j['ok'] == true) {
       _pending = 0;
       _syncTimer = null;
@@ -419,24 +511,33 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   void _enterStep(CueStep step, int round) {
     final r = _room;
     if (r == null) return;
+    final g = _ensureGame();
+    List<int>? deaths;
+    // 进入「天亮了」时自动结算本夜；结算幂等，重复进入不会重复扣药/出局
+    if (step.key == 'day_break') {
+      final out = resolveDawn(g, _flowPlayers(), round);
+      if (out.newlyResolved) {
+        deaths = out.deaths;
+        for (final seat in deaths) {
+          for (final p in r.players) {
+            if (p.seat == seat) p.alive = false;
+          }
+        }
+      }
+    }
     _audio.unlock();
     _setState(() {
       r.phase = step.phase;
       r.line = step.text;
       r.round = round;
+      _poisonMode = false;
     });
     if (step.key == 'night_close') {
       unawaited(_audio.ambientStart('night_ambience', kNightVol));
     } else if (step.key == 'day_break') {
       unawaited(_audio.ambientStart('day_ambient', kDayVol));
     }
-    final my = ++_stepSeq;
-    _pending = my;
-    _syncPayload = {'phase': step.phase, 'round': round, 'line': step.text};
-    _syncAttempt = 0;
-    _syncTimer?.cancel();
-    _syncTimer = null;
-    unawaited(_flushStepSync(my));
+    _queueFlowSync(deaths: deaths);
   }
 
   void _cancelNarration() {
@@ -449,14 +550,17 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   void _goStep(int dir) {
     final r = _room;
     if (r == null || r.status != 'playing') return;
+    final g = _ensureGame();
     final pos = _currentPos();
     final round = r.round < 1 ? 1 : r.round;
     if (dir > 0) {
+      flowCompleteStepIfNeeded(g, pos.steps[pos.idx]);
       if (pos.idx + 1 < pos.steps.length) {
         _cancelNarration();
         _enterStep(pos.steps[pos.idx + 1], round);
       } else {
         _cancelNarration();
+        g.resetNight(round + 1);
         _enterStep(pos.steps[0], round + 1);
       }
     } else if (dir < 0 && pos.idx > 0) {
@@ -468,8 +572,10 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   void _jumpStep(int idx) {
     final r = _room;
     if (r == null || r.status != 'playing') return;
+    final g = _ensureGame();
     final pos = _currentPos();
     if (idx < 0 || idx >= pos.steps.length || idx == pos.idx) return;
+    flowCompleteStepIfNeeded(g, pos.steps[pos.idx]);
     _cancelNarration();
     HapticFeedback.selectionClick();
     _enterStep(pos.steps[idx], r.round < 1 ? 1 : r.round);
@@ -528,8 +634,10 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     _audio.unlock();
     final j = await _action('start', {'roles': chk.roles});
     if (j['ok'] == true && mounted) {
-      unawaited(_audio.ambientStart('night_ambience', kNightVol));
+      _ensureGame(force: true);
       _setState(() {});
+      _queueFlowSync();
+      unawaited(_audio.ambientStart('night_ambience', kNightVol));
       unawaited(_audio.seq([
         const AudioItem.sfx('deal', vol: 0.85),
         const AudioItem.wait(500),
@@ -548,8 +656,10 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     await _audio.ambientStop();
     final j = await _action('start', {'roles': List<String>.from(roles)});
     if (j['ok'] == true && mounted) {
-      unawaited(_audio.ambientStart('night_ambience', kNightVol));
+      _ensureGame(force: true);
       _setState(() {});
+      _queueFlowSync();
+      unawaited(_audio.ambientStart('night_ambience', kNightVol));
       unawaited(_audio.seq([
         const AudioItem.sfx('deal', vol: 0.85),
         const AudioItem.wait(500),
@@ -700,6 +810,102 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     _setState(() {});
   }
 
+  // ---------------- 流程设置 / 夜间操作 ----------------
+
+  Future<void> _openFlowSettings() async {
+    final r = _room;
+    if (r == null || r.status != 'playing') return;
+    final g = _ensureGame();
+    _setState(() => _poisonMode = false);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => _FlowSettingsSheet(
+        template: g.template,
+        counts: r.board?.counts ?? const <String, int>{},
+        initial: GameRules(
+          order: g.rules.order,
+          witchSelfSave: g.rules.witchSelfSave,
+          sameGuardSaveDies: g.rules.sameGuardSaveDies,
+        ),
+        onChanged: (rules) {
+          final cur = _ensureGame();
+          cur.rules
+            ..order = rules.order
+            ..witchSelfSave = rules.witchSelfSave
+            ..sameGuardSaveDies = rules.sameGuardSaveDies;
+          _setState(() {});
+          _queueFlowSync();
+        },
+      ),
+    );
+  }
+
+  void _commitFlow(void Function(GameState g) change, {List<int>? deaths}) {
+    final g = _ensureGame();
+    change(g);
+    _setState(() {});
+    _queueFlowSync(deaths: deaths);
+  }
+
+  void _doKnightDuel(int seat) {
+    final r = _room;
+    if (r == null) return;
+    final g = _ensureGame();
+    final out = knightDuel(g, _flowPlayers(), seat);
+    if (out == null) return;
+    _setState(() {
+      for (final s in out.deaths) {
+        for (final p in r.players) {
+          if (p.seat == s) p.alive = false;
+        }
+      }
+    });
+    _queueFlowSync(deaths: out.deaths);
+  }
+
+  String _roleRecordText(String role, GameState g) {
+    final c = g.cur;
+    if (role == 'guard') {
+      return c.guardDone ? (c.guardTarget != null ? '已守护 ${c.guardTarget} 号' : '空守') : '尚未记录（下一步将按空守处理）';
+    }
+    if (role == 'werewolf') {
+      var text = c.wolfDone ? (c.wolfTarget != null ? '狼队刀口：${c.wolfTarget} 号' : '本夜空刀') : '尚未记录（下一步将按空刀处理）';
+      if (g.wolfChildTurned) text += ' · 狼孩子已入狼队';
+      return text;
+    }
+    if (role == 'wolf_child') {
+      if (g.wolfChildModel != null) return '榜样：${g.wolfChildModel} 号（首夜选定）';
+      if (g.wolfChildDecidedRound > 0) return '首夜未选榜样';
+      return '尚未选择（下一步将按不选择处理）';
+    }
+    if (role == 'seer') {
+      if (!c.seerDone) return '尚未记录（下一步将按本夜不验处理）';
+      if (c.seerResult != null && c.seerTarget != null) {
+        return '查验 ${c.seerTarget} 号 → ${c.seerResult == 'wolf' ? '狼人' : '好人'}';
+      }
+      return '本夜不验';
+    }
+    if (role == 'witch') {
+      String text;
+      if (!c.witchDone) {
+        text = '尚未记录（下一步将按不用药处理）';
+      } else if (c.witchSave && c.wolfTarget != null) {
+        text = '解药救 ${c.wolfTarget} 号';
+      } else if (c.witchPoison != null) {
+        text = '毒药 ${c.witchPoison} 号';
+      } else {
+        text = '本夜不用药';
+      }
+      return '$text · 解药${g.antidote ? '可用' : '已用'} · 毒药${g.poison ? '可用' : '已用'}';
+    }
+    if (role == 'knight') {
+      return g.day.round == g.round && g.day.knightDone ? '已处理骑士决斗' : '骑士尚未发动决斗';
+    }
+    return '';
+  }
+
   // ---------------- 弹层：设置 / 更多 / 全场身份 / 全部卡牌 ----------------
 
   Future<void> _openSettings() async {
@@ -836,6 +1042,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
                 padding: EdgeInsets.fromLTRB(22, 0, 22, 8),
                 child: Align(alignment: Alignment.centerLeft, child: Text('更多', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
               ),
+              _SheetMenuItem(label: '流程设置', onTap: () => Navigator.pop(ctx, 'flow')),
               _SheetMenuItem(label: '全场身份', onTap: () => Navigator.pop(ctx, 'seats')),
               _SheetMenuItem(label: '全部卡牌', onTap: () => Navigator.pop(ctx, 'gallery')),
               divider(),
@@ -851,6 +1058,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     );
     if (!mounted || pick == null) return;
     switch (pick) {
+      case 'flow':
+        await _openFlowSettings();
       case 'seats':
         _openSeats();
       case 'gallery':
@@ -1294,12 +1503,19 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     final finished = r.isFinished;
     if (finished) return _buildFinished(r);
 
+    final g = _ensureGame();
+    final counts = r.board?.counts ?? const <String, int>{};
     final pos = _currentPos();
     final st = pos.steps[pos.idx];
     final round = r.round < 1 ? 1 : r.round;
     final night = st.phase == 'night';
     final meta = '${night ? '第 $round 夜' : '第 $round 天'} · ${pos.idx + 1} / ${pos.steps.length}';
-    final cueSize = st.text.length <= 6 ? 52.0 : (st.text.length <= 9 ? 44.0 : 38.0);
+    final flowLine = '${g.template} · ${flowOrderText(counts, g.rules)}'
+        '${g.rules.order == 'guard_first' ? '（守卫先）' : '（狼人先）'} · 流程设置';
+    final showPanel = _panelVisible(st);
+    final cueSize = showPanel
+        ? (st.text.length <= 6 ? 34.0 : (st.text.length <= 9 ? 30.0 : 26.0))
+        : (st.text.length <= 6 ? 52.0 : (st.text.length <= 9 ? 44.0 : 38.0));
 
     return Column(
       children: [
@@ -1316,17 +1532,17 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
         ),
         Expanded(
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
+            padding: const EdgeInsets.symmetric(horizontal: 22),
             child: Column(
               children: [
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 Material(
                   color: Colors.transparent,
                   child: InkWell(
                     borderRadius: BorderRadius.circular(12),
                     onTap: _openSteps,
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -1341,33 +1557,73 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
-                Expanded(
-                  child: Center(
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 200),
-                      switchInCurve: Curves.easeOut,
-                      switchOutCurve: Curves.easeIn,
-                      transitionBuilder: (child, anim) => FadeTransition(
-                        opacity: anim,
-                        child: SlideTransition(
-                          position: Tween<Offset>(begin: const Offset(0, 0.04), end: Offset.zero).animate(anim),
-                          child: child,
-                        ),
-                      ),
+                Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: _openFlowSettings,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       child: Text(
-                        st.text,
-                        key: ValueKey('$round-${pos.idx}-${st.text}'),
+                        flowLine,
                         textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: AppColors.white,
-                          fontSize: cueSize,
-                          fontWeight: FontWeight.w800,
-                          height: 1.25,
-                          letterSpacing: 1.5,
-                        ),
+                        style: const TextStyle(color: AppColors.gray, fontSize: 11, height: 1.35),
                       ),
                     ),
                   ),
+                ),
+                Expanded(
+                  child: showPanel
+                      ? SingleChildScrollView(
+                          padding: const EdgeInsets.only(top: 8, bottom: 10),
+                          child: Column(
+                            children: [
+                              AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 180),
+                                child: Text(
+                                  st.text,
+                                  key: ValueKey('$round-${pos.idx}-${st.text}-p'),
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: AppColors.white,
+                                    fontSize: cueSize,
+                                    fontWeight: FontWeight.w800,
+                                    height: 1.25,
+                                    letterSpacing: 1.2,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              _buildActionPanel(st, g, r),
+                            ],
+                          ),
+                        )
+                      : Center(
+                          child: AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 200),
+                            switchInCurve: Curves.easeOut,
+                            switchOutCurve: Curves.easeIn,
+                            transitionBuilder: (child, anim) => FadeTransition(
+                              opacity: anim,
+                              child: SlideTransition(
+                                position: Tween<Offset>(begin: const Offset(0, 0.04), end: Offset.zero).animate(anim),
+                                child: child,
+                              ),
+                            ),
+                            child: Text(
+                              st.text,
+                              key: ValueKey('$round-${pos.idx}-${st.text}'),
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: AppColors.white,
+                                fontSize: cueSize,
+                                fontWeight: FontWeight.w800,
+                                height: 1.25,
+                                letterSpacing: 1.5,
+                              ),
+                            ),
+                          ),
+                        ),
                 ),
                 Row(
                   children: [
@@ -1412,6 +1668,516 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
         ),
       ],
     );
+  }
+
+  bool _panelVisible(CueStep st) {
+    if (st.phase == 'night' && st.key != 'night_close') return true;
+    return st.key == 'day_break' || st.key == 'dawn_report' || st.action == 'knight';
+  }
+
+  Widget _panelShell(List<Widget> children) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: children,
+      ),
+    );
+  }
+
+  Widget _panelHead(String title, GameState g) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          Text(title, style: const TextStyle(color: AppColors.muted, fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 1)),
+          const Spacer(),
+          Flexible(
+            child: Text(
+              g.template,
+              textAlign: TextAlign.right,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: AppColors.dim, fontSize: 11),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _hintText(String text) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(text, style: const TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5)),
+    );
+  }
+
+  Widget _recordRow(String text, {bool top = true}) {
+    return Container(
+      width: double.infinity,
+      margin: EdgeInsets.only(top: top ? 10 : 0),
+      padding: EdgeInsets.only(top: top ? 8 : 0),
+      decoration: BoxDecoration(border: top ? const Border(top: BorderSide(color: AppColors.line)) : null),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('记录', style: TextStyle(color: AppColors.muted, fontSize: 12)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(text, style: const TextStyle(color: AppColors.white, fontSize: 12, height: 1.5)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _miniButton(String label, {bool active = false, bool disabled = false, VoidCallback? onTap}) {
+    return Material(
+      color: active ? AppColors.white : AppColors.surface2,
+      borderRadius: BorderRadius.circular(10),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: disabled ? null : onTap,
+        child: Container(
+          height: 42,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: active ? AppColors.white : AppColors.line),
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: disabled
+                  ? AppColors.dim
+                  : (active ? AppColors.black : AppColors.white),
+              fontSize: 13,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _seatPicker(
+    List<PlayerRec> players, {
+    int? selected,
+    String Function(PlayerRec p)? disabledReason,
+    void Function(PlayerRec p)? onTap,
+  }) {
+    if (players.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: Text('没有存活玩家', style: TextStyle(color: AppColors.muted, fontSize: 12)),
+      );
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = 8.0;
+        final cols = constraints.maxWidth < 300 ? 3 : 4;
+        final width = (constraints.maxWidth - gap * (cols - 1)) / cols;
+        return Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final p in players)
+              Builder(builder: (context) {
+                final reason = disabledReason?.call(p) ?? '';
+                final disabled = reason.isNotEmpty;
+                final active = selected == p.seat;
+                return SizedBox(
+                  width: width,
+                  child: Material(
+                    color: active ? AppColors.white : AppColors.surface2,
+                    borderRadius: BorderRadius.circular(10),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: disabled ? null : () => onTap?.call(p),
+                      child: Container(
+                        height: 54,
+                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: active ? AppColors.white : AppColors.line),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              '${p.seat} 号',
+                              style: TextStyle(
+                                color: disabled
+                                    ? AppColors.dim
+                                    : (active ? AppColors.black : AppColors.white),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                fontFeatures: const [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              disabled ? '${p.name} · $reason' : p.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: disabled
+                                    ? AppColors.dim
+                                    : (active ? AppColors.black.withValues(alpha: 0.65) : AppColors.muted),
+                                fontSize: 10,
+                                height: 1.15,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildActionPanel(CueStep st, GameState g, GodRoom r) {
+    final c = g.cur;
+    final locked = g.nightLocked;
+    final role = st.role;
+    final isClose = st.key.startsWith('close:');
+
+    if (st.phase == 'night' && st.key != 'night_close') {
+      if (isClose) {
+        return _panelShell([
+          _panelHead('本夜记录', g),
+          _recordRow(_roleRecordText(role ?? '', g), top: false),
+        ]);
+      }
+      if (st.action == 'guard') {
+        final lastSeat = g.lastGuardRound == g.round - 1 ? g.lastGuardSeat : null;
+        return _panelShell([
+          _panelHead('守卫行动', g),
+          _hintText('选择本夜守护目标${lastSeat != null ? '；$lastSeat 号昨夜已守，不可连守' : ''}。'),
+          _seatPicker(
+            _alivePlayersSorted(),
+            selected: c.guardTarget,
+            disabledReason: (p) {
+              if (locked) return '已结算';
+              return lastSeat == p.seat ? '昨夜已守' : '';
+            },
+            onTap: (p) => _commitFlow((g) {
+              g.cur.guardDone = true;
+              g.cur.guardTarget = p.seat;
+              _poisonMode = false;
+            }),
+          ),
+          const SizedBox(height: 8),
+          _miniButton(
+            '空守',
+            active: c.guardDone && c.guardTarget == null,
+            disabled: locked,
+            onTap: () => _commitFlow((g) {
+              g.cur.guardDone = true;
+              g.cur.guardTarget = null;
+              _poisonMode = false;
+            }),
+          ),
+          _recordRow(_roleRecordText('guard', g)),
+        ]);
+      }
+      if (st.action == 'wolf') {
+        return _panelShell([
+          _panelHead('狼队行动', g),
+          _hintText('确认狼队后选择今晚袭击目标；可自刀或空刀。'),
+          _seatPicker(
+            _alivePlayersSorted(),
+            selected: c.wolfTarget,
+            disabledReason: (p) => locked ? '已结算' : '',
+            onTap: (p) => _commitFlow((g) {
+              g.cur.wolfDone = true;
+              g.cur.wolfTarget = p.seat;
+              _poisonMode = false;
+            }),
+          ),
+          const SizedBox(height: 8),
+          _miniButton(
+            '空刀',
+            active: c.wolfDone && c.wolfTarget == null,
+            disabled: locked,
+            onTap: () => _commitFlow((g) {
+              g.cur.wolfDone = true;
+              g.cur.wolfTarget = null;
+              _poisonMode = false;
+            }),
+          ),
+          _recordRow(_roleRecordText('werewolf', g)),
+        ]);
+      }
+      if (st.action == 'wolf_child') {
+        if (g.wolfChildModel != null || g.wolfChildDecidedRound > 0) {
+          return _panelShell([
+            _panelHead('狼孩子行动', g),
+            _recordRow(_roleRecordText('wolf_child', g), top: false),
+          ]);
+        }
+        return _panelShell([
+          _panelHead('狼孩子行动', g),
+          _hintText('首夜选择一名榜样；榜样出局后，下一夜进入狼队。'),
+          _seatPicker(
+            _alivePlayersSorted(),
+            selected: null,
+            disabledReason: (p) {
+              if (locked) return '已结算';
+              return p.role == 'wolf_child' ? '狼孩子' : '';
+            },
+            onTap: (p) => _commitFlow((g) {
+              g.wolfChildModel = p.seat;
+              g.wolfChildDecidedRound = g.round;
+              g.cur.wolfChildDone = true;
+              _poisonMode = false;
+            }),
+          ),
+          const SizedBox(height: 8),
+          _miniButton(
+            '不选榜样',
+            disabled: locked,
+            onTap: () => _commitFlow((g) {
+              g.wolfChildDecidedRound = g.round;
+              g.cur.wolfChildDone = true;
+              _poisonMode = false;
+            }),
+          ),
+          _recordRow(_roleRecordText('wolf_child', g)),
+        ]);
+      }
+      if (st.action == 'seer') {
+        final hasResult = c.seerDone && c.seerTarget != null && c.seerResult != null;
+        return _panelShell([
+          _panelHead('预言家查验', g),
+          _hintText('选择查验目标，结果只给上帝看。'),
+          _seatPicker(
+            _alivePlayersSorted(),
+            selected: c.seerTarget,
+            disabledReason: (p) => locked ? '已结算' : '',
+            onTap: (p) => _commitFlow((g) {
+              final res = seerResultFor(g, _flowPlayers(), p.seat);
+              g.cur.seerDone = true;
+              g.cur.seerTarget = p.seat;
+              g.cur.seerResult = res;
+              g.checks.removeWhere((x) => asInt(x['round']) == g.round);
+              g.checks.add({'round': g.round, 'seat': p.seat, 'result': res});
+              _poisonMode = false;
+            }),
+          ),
+          const SizedBox(height: 8),
+          _miniButton(
+            '本夜不验',
+            active: c.seerDone && c.seerTarget == null,
+            disabled: locked,
+            onTap: () => _commitFlow((g) {
+              g.cur.seerDone = true;
+              g.cur.seerTarget = null;
+              g.cur.seerResult = null;
+              g.checks.removeWhere((x) => asInt(x['round']) == g.round);
+              _poisonMode = false;
+            }),
+          ),
+          if (hasResult) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 10),
+              decoration: BoxDecoration(color: AppColors.surface2, borderRadius: BorderRadius.circular(10)),
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: '查验 ${c.seerTarget} 号 → ', style: const TextStyle(color: AppColors.gray, fontSize: 14)),
+                    TextSpan(
+                      text: c.seerResult == 'wolf' ? '狼人' : '好人',
+                      style: TextStyle(
+                        color: AppColors.white,
+                        fontSize: 15,
+                        fontWeight: c.seerResult == 'wolf' ? FontWeight.w800 : FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ],
+          _recordRow(_roleRecordText('seer', g)),
+        ]);
+      }
+      if (st.action == 'witch') {
+        final wolfT = c.wolfTarget;
+        var info = wolfT != null ? '今晚 $wolfT 号被狼人袭击' : '今晚无人被袭击（空刀）';
+        if (wolfT != null && !g.rules.witchSelfSave && _witchSeat() == wolfT) {
+          info += '；本局女巫不可自救';
+        }
+        final canSave = _canWitchSave(g);
+        final canPoison = g.poison;
+        return _panelShell([
+          _panelHead('女巫行动', g),
+          _hintText(info),
+          Row(
+            children: [
+              Expanded(
+                child: _miniButton(
+                  canSave ? '解药救 $wolfT 号' : '解药不可用',
+                  active: c.witchDone && c.witchSave,
+                  disabled: locked || !canSave,
+                  onTap: () => _commitFlow((g) {
+                    g.cur.witchDone = true;
+                    g.cur.witchSave = true;
+                    g.cur.witchPoison = null;
+                    _poisonMode = false;
+                  }),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _miniButton(
+                  c.witchPoison != null ? '毒药：${c.witchPoison} 号' : '使用毒药',
+                  active: c.witchDone && !c.witchSave && c.witchPoison != null,
+                  disabled: locked || !canPoison,
+                  onTap: () => _setState(() => _poisonMode = !_poisonMode),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _miniButton(
+            '不用药',
+            active: c.witchDone && !c.witchSave && c.witchPoison == null,
+            disabled: locked,
+            onTap: () => _commitFlow((g) {
+              g.cur.witchDone = true;
+              g.cur.witchSave = false;
+              g.cur.witchPoison = null;
+              _poisonMode = false;
+            }),
+          ),
+          if (_poisonMode && !locked && canPoison) ...[
+            const SizedBox(height: 10),
+            _hintText('选择毒药目标（每晚解药/毒药最多用一瓶）。'),
+            _seatPicker(
+              _alivePlayersSorted(),
+              selected: c.witchPoison,
+              onTap: (p) => _commitFlow((g) {
+                g.cur.witchDone = true;
+                g.cur.witchSave = false;
+                g.cur.witchPoison = p.seat;
+                _poisonMode = false;
+              }),
+            ),
+            const SizedBox(height: 8),
+            _miniButton('取消选毒', onTap: () => _setState(() => _poisonMode = false)),
+          ],
+          _recordRow(_roleRecordText('witch', g)),
+        ]);
+      }
+    }
+    if (st.key == 'day_break' || st.key == 'dawn_report') {
+      return _buildDawnPanel(g, st);
+    }
+    if (st.action == 'knight') {
+      return _buildKnightPanel(g, r);
+    }
+    return const SizedBox.shrink();
+  }
+
+  Widget _buildDawnPanel(GameState g, CueStep st) {
+    final d = g.dawn;
+    if (!(d.resolved && d.round == g.round)) {
+      return _panelShell([
+        _panelHead('天亮结算', g),
+        _hintText('点击“下一步”将自动结算本夜。'),
+      ]);
+    }
+    return _panelShell([
+      _panelHead('天亮结算', g),
+      if (st.key == 'day_break')
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Text(d.text, style: const TextStyle(color: AppColors.white, fontSize: 20, fontWeight: FontWeight.w800)),
+        ),
+      if (d.notes.isEmpty)
+        const Text('本夜无额外事件', style: TextStyle(color: AppColors.muted, fontSize: 12))
+      else
+        for (final n in d.notes)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('· ', style: TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5)),
+                Expanded(child: Text(n, style: const TextStyle(color: AppColors.white, fontSize: 12, height: 1.5))),
+              ],
+            ),
+          ),
+      const SizedBox(height: 8),
+      Container(
+        width: double.infinity,
+        padding: const EdgeInsets.only(top: 8),
+        decoration: const BoxDecoration(border: Border(top: BorderSide(color: AppColors.line))),
+        child: Text(
+          '剩余药剂：解药 ${g.antidote ? '可用' : '已用'} · 毒药 ${g.poison ? '可用' : '已用'}',
+          style: const TextStyle(color: AppColors.muted, fontSize: 11, height: 1.4),
+        ),
+      ),
+    ]);
+  }
+
+  Widget _buildKnightPanel(GameState g, GodRoom r) {
+    if (g.day.round == g.round && g.day.knightDone) {
+      final win = g.day.knightResult == 'win';
+      return _panelShell([
+        _panelHead('骑士决斗', g),
+        Text(
+          win ? '决斗 ${g.day.knightTarget} 号 · 对方是狼人，对方出局' : '决斗 ${g.day.knightTarget} 号 · 对方是好人，骑士出局',
+          style: const TextStyle(color: AppColors.white, fontSize: 17, fontWeight: FontWeight.w800, height: 1.4),
+        ),
+        _recordRow(_roleRecordText('knight', g)),
+      ]);
+    }
+    final alive = _alivePlayersSorted();
+    final hasKnight = alive.any((p) => p.role == 'knight');
+    if (!hasKnight) {
+      return _panelShell([
+        _panelHead('骑士决斗', g),
+        _hintText('骑士已出局，本步跳过。'),
+      ]);
+    }
+    return _panelShell([
+      _panelHead('骑士决斗', g),
+      _hintText('选择决斗对象；对方是狼人则对方出局，否则骑士出局。'),
+      _seatPicker(
+        alive,
+        disabledReason: (p) => p.role == 'knight' ? '骑士' : '',
+        onTap: (p) => _doKnightDuel(p.seat),
+      ),
+      const SizedBox(height: 8),
+      _miniButton(
+        '不发动',
+        onTap: () => _commitFlow((g) {
+          if (g.day.round != g.round) g.day = DayState(round: g.round);
+          g.day.knightDone = true;
+        }),
+      ),
+    ]);
   }
 
   Widget _buildAmbientBar() {
@@ -1825,6 +2591,165 @@ class _SettingsSheetState extends State<_SettingsSheet> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _FlowSettingsSheet extends StatefulWidget {
+  const _FlowSettingsSheet({
+    required this.template,
+    required this.counts,
+    required this.initial,
+    required this.onChanged,
+  });
+
+  final String template;
+  final Map<String, int> counts;
+  final GameRules initial;
+  final ValueChanged<GameRules> onChanged;
+
+  @override
+  State<_FlowSettingsSheet> createState() => _FlowSettingsSheetState();
+}
+
+class _FlowSettingsSheetState extends State<_FlowSettingsSheet> {
+  late String _order;
+  late bool _selfSave;
+  late bool _sameDies;
+
+  @override
+  void initState() {
+    super.initState();
+    _order = widget.initial.order;
+    _selfSave = widget.initial.witchSelfSave;
+    _sameDies = widget.initial.sameGuardSaveDies;
+  }
+
+  void _emit() {
+    widget.onChanged(GameRules(
+      order: _order,
+      witchSelfSave: _selfSave,
+      sameGuardSaveDies: _sameDies,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final hasGuard = (widget.counts['guard'] ?? 0) > 0;
+    final rules = GameRules(order: _order, witchSelfSave: _selfSave, sameGuardSaveDies: _sameDies);
+    final orderText = flowOrderText(widget.counts, rules);
+    return SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.78),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 0, 22, 18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('流程设置', style: TextStyle(color: AppColors.white, fontSize: 19, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 14),
+              Text(
+                '板型：${widget.template} · 夜晚顺序：$orderText',
+                style: const TextStyle(color: AppColors.white, fontSize: 14, height: 1.5),
+              ),
+              if (hasGuard) ...[
+                const SizedBox(height: 18),
+                const Text('夜晚顺序', style: TextStyle(color: AppColors.gray, fontSize: 12, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(color: AppColors.surface2, borderRadius: BorderRadius.circular(15)),
+                  child: Row(
+                    children: [
+                      _SegButton(
+                        label: '守卫先',
+                        active: _order == 'guard_first',
+                        onTap: () {
+                          if (_order == 'guard_first') return;
+                          setState(() => _order = 'guard_first');
+                          _emit();
+                        },
+                      ),
+                      _SegButton(
+                        label: '狼人先',
+                        active: _order == 'wolf_first',
+                        onTap: () {
+                          if (_order == 'wolf_first') return;
+                          setState(() => _order = 'wolf_first');
+                          _emit();
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              _FlowSwitchRow(
+                label: '女巫可自救',
+                sublabel: '关闭后，女巫被狼人袭击的当夜不能使用解药救自己',
+                value: _selfSave,
+                onChanged: (v) {
+                  setState(() => _selfSave = v);
+                  _emit();
+                },
+              ),
+              _FlowSwitchRow(
+                label: '同守同救死亡',
+                sublabel: '守卫与女巫解药同时作用于狼队刀口时，默认存活；打开后按死亡结算',
+                value: _sameDies,
+                onChanged: (v) {
+                  setState(() => _sameDies = v);
+                  _emit();
+                },
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '女巫${_selfSave ? '可自救' : '不可自救'} · 同守同救${_sameDies ? '死亡' : '存活'} · 修改即时生效',
+                style: const TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5),
+              ),
+              const SizedBox(height: 18),
+              AppButton(label: '完成', onTap: () => Navigator.of(context).pop()),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FlowSwitchRow extends StatelessWidget {
+  const _FlowSwitchRow({
+    required this.label,
+    required this.sublabel,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String label;
+  final String sublabel;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: const TextStyle(color: AppColors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                Text(sublabel, style: const TextStyle(color: AppColors.muted, fontSize: 11, height: 1.4)),
+              ],
+            ),
+          ),
+          Switch(value: value, onChanged: onChanged),
+        ],
       ),
     );
   }
