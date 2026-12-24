@@ -314,6 +314,30 @@ void main() {
       expect(room.game!.dawn.deaths, [9]);
     });
 
+    test('动作步骤未选目标/空过时不允许下一步，结算后不可回退', () {
+      final g = GameState.initial(_counts());
+      final steps = buildFlowSteps(_counts(), g, _players());
+      final guardStep = steps.firstWhere((s) => s.action == 'guard');
+      expect(flowStepResolved(g, guardStep, _players()), isFalse);
+      g.cur.guardDone = true;
+      g.cur.guardTarget = null;
+      expect(flowStepResolved(g, guardStep, _players()), isTrue);
+      g.cur.guardDone = false;
+      expect(flowStepResolved(g, steps.firstWhere((s) => s.action == 'seer'), _players()), isFalse);
+      g.cur.wolfDone = true;
+      g.cur.wolfTarget = 3;
+      expect(flowStepResolved(g, steps.firstWhere((s) => s.action == 'wolf'), _players()), isTrue);
+      final deadKnight = [
+        for (final p in _players()) FlowPlayer(seat: p.seat, role: p.role, alive: p.role != 'knight'),
+      ];
+      const knightStep = CueStep(key: 'knight', text: '', phase: 'day', action: 'knight');
+      expect(flowStepResolved(g, knightStep, deadKnight), isTrue);
+      expect(flowStepResolved(g, knightStep, _players()), isFalse);
+      resolveDawn(g, _players());
+      expect(g.nightLocked, isTrue);
+      expect(flowStepResolved(g, steps.firstWhere((s) => s.action == 'seer'), _players()), isTrue);
+    });
+
     test('20 人自动板子能构建完整流程且不出错', () {
       final roles = autoRoles(20);
       final counts = countsOf(roles);

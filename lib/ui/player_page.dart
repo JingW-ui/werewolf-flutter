@@ -49,6 +49,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   final AudioService _audio = AudioService();
   final TextEditingController _roomController = TextEditingController();
   final TextEditingController _nameController = TextEditingController();
+  final FocusNode _roomFocus = FocusNode();
+  final FocusNode _nameFocus = FocusNode();
   final math.Random _random = math.Random.secure();
 
   late final AnimationController _flipController;
@@ -67,6 +69,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
 
   bool _restoring = false;
   bool _entered = false;
+  bool _roomLocked = false;
   bool _joining = false;
   String _joinError = '';
   bool _autoNick = true;
@@ -102,6 +105,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     _flipController.dispose();
     _roomController.dispose();
     _nameController.dispose();
+    _roomFocus.dispose();
+    _nameFocus.dispose();
     unawaited(_audio.dispose());
     unawaited(_updateWake(false));
     super.dispose();
@@ -126,6 +131,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     if (room.isNotEmpty) {
       _roomId = room;
       _roomController.text = room;
+      _roomLocked = true;
       final saved = await WwStorage.loadPlayer(room);
       if (!mounted) return;
       if (saved != null && saved.token.isNotEmpty) {
@@ -139,6 +145,14 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       }
     }
     _fillRandomNick();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _disposed) return;
+      if (_roomLocked) {
+        _nameFocus.requestFocus();
+      } else {
+        _roomFocus.requestFocus();
+      }
+    });
   }
 
   Future<void> _tryRejoin() async {
@@ -485,39 +499,82 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
         ),
         if (!kbOpen) ...[
           const SizedBox(height: 8),
-          const Center(
-            child: Text('输入上帝屏幕上的 4 位房间号', style: TextStyle(color: AppColors.muted, fontSize: 13)),
+          Center(
+            child: Text(
+              _roomLocked ? '房间号已带入，确认昵称即可' : '输入上帝屏幕上的 4 位房间号',
+              style: const TextStyle(color: AppColors.muted, fontSize: 13),
+            ),
           ),
         ],
         SizedBox(height: kbOpen ? 18 : 32),
-        TextField(
-          controller: _roomController,
-          textAlign: TextAlign.center,
-          textCapitalization: TextCapitalization.characters,
-          textInputAction: TextInputAction.next,
-          maxLength: 4,
-          inputFormatters: [
-            TextInputFormatter.withFunction((oldValue, newValue) {
-              final norm = normRoom(newValue.text);
-              return TextSelection.collapsed(offset: norm.length) == newValue.selection
-                  ? newValue.copyWith(text: norm)
-                  : newValue.copyWith(text: norm, selection: TextSelection.collapsed(offset: norm.length));
-            }),
-          ],
-          style: const TextStyle(
-            color: AppColors.white,
-            fontSize: 30,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 10,
-            fontFeatures: [FontFeature.tabularFigures()],
+        if (_roomLocked)
+          Container(
+            height: 58,
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: AppColors.line),
+            ),
+            child: Row(
+              children: [
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Text(
+                    normRoom(_roomController.text),
+                    style: const TextStyle(
+                      color: AppColors.white,
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 6,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                TextAction('更换', onTap: () {
+                  setState(() => _roomLocked = false);
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!mounted || _disposed) return;
+                    _roomFocus.requestFocus();
+                    _roomController.selection = TextSelection(
+                      baseOffset: 0,
+                      extentOffset: _roomController.text.length,
+                    );
+                  });
+                }),
+                const SizedBox(width: 10),
+              ],
+            ),
+          )
+        else
+          TextField(
+            controller: _roomController,
+            focusNode: _roomFocus,
+            textAlign: TextAlign.center,
+            textCapitalization: TextCapitalization.characters,
+            textInputAction: TextInputAction.next,
+            maxLength: 4,
+            inputFormatters: [
+              TextInputFormatter.withFunction((oldValue, newValue) {
+                final norm = normRoom(newValue.text);
+                return TextSelection.collapsed(offset: norm.length) == newValue.selection
+                    ? newValue.copyWith(text: norm)
+                    : newValue.copyWith(text: norm, selection: TextSelection.collapsed(offset: norm.length));
+              }),
+            ],
+            style: const TextStyle(
+              color: AppColors.white,
+              fontSize: 30,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 10,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+            decoration: const InputDecoration(hintText: '房间号', counterText: ''),
+            onChanged: (_) {
+              _joinTries = 0;
+              if (_joinError.isNotEmpty) _setState(() => _joinError = '');
+            },
+            onSubmitted: (_) => FocusScope.of(context).nextFocus(),
           ),
-          decoration: const InputDecoration(hintText: '房间号', counterText: ''),
-          onChanged: (_) {
-            _joinTries = 0;
-            if (_joinError.isNotEmpty) _setState(() => _joinError = '');
-          },
-          onSubmitted: (_) => FocusScope.of(context).nextFocus(),
-        ),
         const SizedBox(height: 18),
         const Text('昵称', style: TextStyle(color: AppColors.gray, fontSize: 12, fontWeight: FontWeight.w600)),
         const SizedBox(height: 8),
@@ -526,6 +583,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
             Expanded(
               child: TextField(
                 controller: _nameController,
+                focusNode: _nameFocus,
                 maxLength: 18,
                 textInputAction: TextInputAction.go,
                 style: const TextStyle(color: AppColors.white, fontSize: 16, fontWeight: FontWeight.w600),

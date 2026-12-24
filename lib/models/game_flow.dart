@@ -342,6 +342,26 @@ bool flowNightLocked(GameState g, [int? round]) {
   return g.dawn.resolved && g.dawn.round == r;
 }
 
+/// 当前动作步骤是否已完成：必须选目标或明确点空过/不发动，才允许进入下一步。
+bool flowStepResolved(GameState g, CueStep? step, List<FlowPlayer> players) {
+  if (step == null || step.action == null) return true;
+  final a = step.action;
+  final c = g.cur;
+  if (step.phase == 'night') {
+    if (g.nightLocked) return true;
+    if (a == 'guard') return c.guardDone;
+    if (a == 'wolf') return c.wolfDone;
+    if (a == 'wolf_child') return c.wolfChildDone || g.wolfChildModel != null || g.wolfChildDecidedRound > 0;
+    if (a == 'seer') return c.seerDone;
+    if (a == 'witch') return c.witchDone;
+  }
+  if (a == 'knight') {
+    if (g.day.round == g.round && g.day.knightDone) return true;
+    return !players.any((p) => p.alive && p.role == 'knight');
+  }
+  return true;
+}
+
 bool flowIsWolfNow(GameState g, FlowPlayer? p) {
   if (p == null || p.role == null) return false;
   if (p.role == 'werewolf' || p.role == 'white_wolf_king') return true;

@@ -69,6 +69,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   bool _allowLeave = false;
   bool _poisonMode = false;
   bool _gameFreshScheduled = false;
+  bool _qrCollapsed = false;
+  bool _qrTouched = false;
 
   int get _playerCount => _room?.players.length ?? 0;
 
@@ -361,6 +363,11 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
       ..sort((a, b) => a.seat.compareTo(b.seat));
   }
 
+  List<PlayerRec> _allPlayersSorted() {
+    return List<PlayerRec>.from(_room?.players ?? const <PlayerRec>[])
+      ..sort((a, b) => a.seat.compareTo(b.seat));
+  }
+
   int? _witchSeat() {
     for (final p in _room?.players ?? const <PlayerRec>[]) {
       if (p.alive && p.role == 'witch') return p.seat;
@@ -553,8 +560,13 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     final g = _ensureGame();
     final pos = _currentPos();
     final round = r.round < 1 ? 1 : r.round;
+    final cur = pos.steps[pos.idx];
     if (dir > 0) {
-      flowCompleteStepIfNeeded(g, pos.steps[pos.idx]);
+      if (!flowStepResolved(g, cur, _flowPlayers())) {
+        showAppToast(context, '请先选择目标，或点击空过');
+        return;
+      }
+      flowCompleteStepIfNeeded(g, cur);
       if (pos.idx + 1 < pos.steps.length) {
         _cancelNarration();
         _enterStep(pos.steps[pos.idx + 1], round);
@@ -564,9 +576,27 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
         _enterStep(pos.steps[0], round + 1);
       }
     } else if (dir < 0 && pos.idx > 0) {
+      if (cur.key == 'day_break' || cur.key == 'dawn_report') {
+        showAppToast(context, '天亮已结算，不能回到已结算的夜间步骤');
+        return;
+      }
       _cancelNarration();
       _enterStep(pos.steps[pos.idx - 1], round);
     }
+  }
+
+  /// 从本夜记录跳回前面某个动作步骤修正，不做空过补记。
+  void _jumpToNightStep(int idx) {
+    final r = _room;
+    if (r == null || r.status != 'playing') return;
+    final g = _ensureGame();
+    final pos = _currentPos();
+    final cur = pos.steps[pos.idx];
+    if (cur.phase != 'night' || g.nightLocked) return;
+    if (idx <= 0 || idx >= pos.idx || idx >= pos.steps.length) return;
+    _cancelNarration();
+    HapticFeedback.selectionClick();
+    _enterStep(pos.steps[idx], r.round < 1 ? 1 : r.round);
   }
 
   void _jumpStep(int idx) {
@@ -868,20 +898,20 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   String _roleRecordText(String role, GameState g) {
     final c = g.cur;
     if (role == 'guard') {
-      return c.guardDone ? (c.guardTarget != null ? '已守护 ${c.guardTarget} 号' : '空守') : '尚未记录（下一步将按空守处理）';
+      return c.guardDone ? (c.guardTarget != null ? '已守护 ${c.guardTarget} 号' : '空守') : '尚未记录';
     }
     if (role == 'werewolf') {
-      var text = c.wolfDone ? (c.wolfTarget != null ? '狼队刀口：${c.wolfTarget} 号' : '本夜空刀') : '尚未记录（下一步将按空刀处理）';
+      var text = c.wolfDone ? (c.wolfTarget != null ? '狼队刀口：${c.wolfTarget} 号' : '本夜空刀') : '尚未记录';
       if (g.wolfChildTurned) text += ' · 狼孩子已入狼队';
       return text;
     }
     if (role == 'wolf_child') {
       if (g.wolfChildModel != null) return '榜样：${g.wolfChildModel} 号（首夜选定）';
       if (g.wolfChildDecidedRound > 0) return '首夜未选榜样';
-      return '尚未选择（下一步将按不选择处理）';
+      return '尚未选择';
     }
     if (role == 'seer') {
-      if (!c.seerDone) return '尚未记录（下一步将按本夜不验处理）';
+      if (!c.seerDone) return '尚未记录';
       if (c.seerResult != null && c.seerTarget != null) {
         return '查验 ${c.seerTarget} 号 → ${c.seerResult == 'wolf' ? '狼人' : '好人'}';
       }
@@ -890,7 +920,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     if (role == 'witch') {
       String text;
       if (!c.witchDone) {
-        text = '尚未记录（下一步将按不用药处理）';
+        text = '尚未记录';
       } else if (c.witchSave && c.wolfTarget != null) {
         text = '解药救 ${c.wolfTarget} 号';
       } else if (c.witchPoison != null) {
@@ -898,7 +928,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
       } else {
         text = '本夜不用药';
       }
-      return '$text · 解药${g.antidote ? '可用' : '已用'} · 毒药${g.poison ? '可用' : '已用'}';
+      return text;
     }
     if (role == 'knight') {
       return g.day.round == g.round && g.day.knightDone ? '已处理骑士决斗' : '骑士尚未发动决斗';
@@ -1033,7 +1063,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
       useSafeArea: true,
       builder: (ctx) => SafeArea(
         top: false,
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.only(bottom: 12),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1043,6 +1073,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
                 child: Align(alignment: Alignment.centerLeft, child: Text('更多', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
               ),
               _SheetMenuItem(label: '流程设置', onTap: () => Navigator.pop(ctx, 'flow')),
+              _SheetMenuItem(label: '播放狼嚎', onTap: () => Navigator.pop(ctx, 'howl')),
               _SheetMenuItem(label: '全场身份', onTap: () => Navigator.pop(ctx, 'seats')),
               _SheetMenuItem(label: '全部卡牌', onTap: () => Navigator.pop(ctx, 'gallery')),
               divider(),
@@ -1060,6 +1091,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     switch (pick) {
       case 'flow':
         await _openFlowSettings();
+      case 'howl':
+        _onAmbientTap('howl');
       case 'seats':
         _openSeats();
       case 'gallery':
@@ -1229,7 +1262,12 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
 
   Future<void> _copyLink() async {
     await Clipboard.setData(ClipboardData(text: playerUrlFor(_roomId)));
-    if (mounted) showAppToast(context, '已复制');
+    if (mounted) showAppToast(context, '邀请链接已复制');
+  }
+
+  Future<void> _copyCode() async {
+    await Clipboard.setData(ClipboardData(text: _roomId));
+    if (mounted) showAppToast(context, '房间号已复制');
   }
 
   // ---------------- 构建 ----------------
@@ -1365,6 +1403,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     final n = _playerCount;
     final reason = n < kMinPlayers ? '至少 2 人入座' : (b.valid ? '' : b.reason);
     final players = List<PlayerRec>.from(r.players)..sort((a, b) => a.seat.compareTo(b.seat));
+    final qrCollapsed = _qrCollapsed || (n >= 10 && !_qrTouched);
 
     return Column(
       children: [
@@ -1375,7 +1414,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
             children: [
               NetBadge(text: _netText),
               if (_netText.isNotEmpty) const SizedBox(width: 6),
-              TextAction('卡牌', onTap: _openGallery),
+              TextAction('图鉴', onTap: _openGallery),
               TextAction('设置', onTap: _openSettings),
             ],
           ),
@@ -1383,7 +1422,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final qrSize = (constraints.maxWidth * 0.58).clamp(184.0, 236.0);
+              final qrSize = (constraints.maxWidth * 0.42).clamp(128.0, 168.0);
               return SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
                 child: Center(
@@ -1391,43 +1430,67 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
                     constraints: const BoxConstraints(maxWidth: 420),
                     child: Column(
                       children: [
-                        const Text('扫码入座', style: TextStyle(color: AppColors.muted, fontSize: 13, letterSpacing: 3)),
-                        const SizedBox(height: 14),
-                        Container(
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(color: AppColors.white, borderRadius: BorderRadius.circular(26)),
-                          child: QrImageView(
-                            data: playerUrlFor(_roomId),
-                            version: QrVersions.auto,
-                            size: qrSize,
-                            backgroundColor: AppColors.white,
-                            eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: AppColors.black),
-                            dataModuleStyle: const QrDataModuleStyle(dataModuleShape: QrDataModuleShape.square, color: AppColors.black),
-                            gapless: true,
-                            padding: EdgeInsets.zero,
-                            semanticsLabel: '玩家入座二维码',
-                          ),
-                        ),
-                        const SizedBox(height: 20),
                         Row(
                           mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            Text(
-                              _roomId,
-                              style: const TextStyle(
-                                color: AppColors.white,
-                                fontSize: 38,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 7,
-                                fontFeatures: [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            TextAction('复制链接', onTap: _copyLink),
+                            const Text('扫码入座', style: TextStyle(color: AppColors.muted, fontSize: 13, letterSpacing: 3)),
+                            const SizedBox(width: 4),
+                            TextAction(qrCollapsed ? '展开二维码' : '收起二维码', onTap: () {
+                              setState(() {
+                                _qrTouched = true;
+                                _qrCollapsed = !qrCollapsed;
+                              });
+                            }),
                           ],
                         ),
-                        const SizedBox(height: 2),
+                        if (!qrCollapsed) ...[
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(color: AppColors.white, borderRadius: BorderRadius.circular(20)),
+                            child: QrImageView(
+                              data: playerUrlFor(_roomId),
+                              version: QrVersions.auto,
+                              size: qrSize,
+                              backgroundColor: AppColors.white,
+                              eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: AppColors.black),
+                              dataModuleStyle: const QrDataModuleStyle(dataModuleShape: QrDataModuleShape.square, color: AppColors.black),
+                              gapless: true,
+                              padding: EdgeInsets.zero,
+                              semanticsLabel: '玩家入座二维码',
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: _copyCode,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              child: Text(
+                                _roomId,
+                                style: const TextStyle(
+                                  color: AppColors.white,
+                                  fontSize: 42,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 8,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            TextAction('复制房间号', onTap: _copyCode),
+                            const SizedBox(width: 8),
+                            TextAction('复制邀请链接', onTap: _copyLink),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
                         Text(
                           '$n / ${r.maxPlayers}',
                           style: const TextStyle(color: AppColors.gray, fontSize: 16, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()]),
@@ -1504,14 +1567,14 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     if (finished) return _buildFinished(r);
 
     final g = _ensureGame();
-    final counts = r.board?.counts ?? const <String, int>{};
     final pos = _currentPos();
     final st = pos.steps[pos.idx];
     final round = r.round < 1 ? 1 : r.round;
     final night = st.phase == 'night';
     final meta = '${night ? '第 $round 夜' : '第 $round 天'} · ${pos.idx + 1} / ${pos.steps.length}';
-    final flowLine = '${g.template} · ${flowOrderText(counts, g.rules)}'
-        '${g.rules.order == 'guard_first' ? '（守卫先）' : '（狼人先）'} · 流程设置';
+    const flowLine = '流程设置';
+    final canPrev = pos.idx > 0 && st.key != 'day_break' && st.key != 'dawn_report';
+    final canNext = flowStepResolved(g, st, _flowPlayers());
     final showPanel = _panelVisible(st);
     final cueSize = showPanel
         ? (st.text.length <= 6 ? 34.0 : (st.text.length <= 9 ? 30.0 : 26.0))
@@ -1627,7 +1690,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
                 ),
                 Row(
                   children: [
-                    if (pos.idx > 0) ...[
+                    if (canPrev) ...[
                       AppButton(
                         label: '上一步',
                         kind: AppButtonKind.ghost,
@@ -1654,7 +1717,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
                       child: AppButton(
                         label: '下一步',
                         height: 52,
-                        onTap: () => _goStep(1),
+                        onTap: canNext ? () => _goStep(1) : null,
                       ),
                     ),
                   ],
@@ -1691,24 +1754,109 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _panelHead(String title, GameState g) {
+  Widget _panelHead(String title, {String right = ''}) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
         children: [
           Text(title, style: const TextStyle(color: AppColors.muted, fontSize: 12, fontWeight: FontWeight.w600, letterSpacing: 1)),
           const Spacer(),
-          Flexible(
-            child: Text(
-              g.template,
-              textAlign: TextAlign.right,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: AppColors.dim, fontSize: 11),
+          if (right.isNotEmpty)
+            Flexible(
+              child: Text(
+                right,
+                textAlign: TextAlign.right,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: AppColors.dim, fontSize: 11),
+              ),
             ),
-          ),
         ],
       ),
+    );
+  }
+
+  /// 本夜记录：固定在行动面板上方，点前面已完成的动作可回去修正（未结算前）。
+  Widget _nightSummary(GameState g, CueStep st, List<CueStep> steps, int idx) {
+    if (st.phase != 'night' || st.key == 'night_close') return const SizedBox.shrink();
+    final c = g.cur;
+    final seen = <String>{};
+    final chips = <Widget>[];
+    for (var i = 0; i <= idx && i < steps.length; i++) {
+      final s = steps[i];
+      final action = s.action;
+      if (s.phase != 'night' || action == null || !seen.add(action)) continue;
+      var text = '';
+      var pending = false;
+      if (action == 'guard') {
+        if (c.guardDone) {
+          text = c.guardTarget != null ? '守 ${c.guardTarget} 号' : '空守';
+        } else {
+          text = '守卫 未记';
+          pending = true;
+        }
+      } else if (action == 'wolf') {
+        if (c.wolfDone) {
+          text = c.wolfTarget != null ? '刀 ${c.wolfTarget} 号' : '空刀';
+        } else {
+          text = '狼队 未记';
+          pending = true;
+        }
+      } else if (action == 'wolf_child') {
+        if (g.wolfChildModel != null) {
+          text = '榜样 ${g.wolfChildModel} 号';
+        } else if (g.wolfChildDecidedRound > 0) {
+          text = '未选榜样';
+        } else {
+          text = '狼孩子 未记';
+          pending = true;
+        }
+      } else if (action == 'seer') {
+        if (c.seerDone) {
+          text = c.seerTarget != null ? '验 ${c.seerTarget} 号 ${c.seerResult == 'wolf' ? '狼' : '好'}' : '不验';
+        } else {
+          text = '预言家 未记';
+          pending = true;
+        }
+      } else if (action == 'witch') {
+        if (c.witchDone) {
+          if (c.witchSave && c.wolfTarget != null) {
+            text = '救 ${c.wolfTarget} 号';
+          } else if (c.witchPoison != null) {
+            text = '毒 ${c.witchPoison} 号';
+          } else {
+            text = '不用药';
+          }
+        } else {
+          text = '女巫 未记';
+          pending = true;
+        }
+      } else {
+        continue;
+      }
+      final current = i == idx;
+      final disabled = current || g.nightLocked;
+      final fg = current ? AppColors.black : (pending ? AppColors.muted : AppColors.white);
+      chips.add(Material(
+        color: current ? AppColors.white : AppColors.surface,
+        shape: StadiumBorder(side: BorderSide(color: current ? AppColors.white : AppColors.surface3)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: disabled ? null : () => _jumpToNightStep(i),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+            child: Text(
+              text,
+              style: TextStyle(color: fg, fontSize: 11, fontWeight: current ? FontWeight.w700 : FontWeight.w500, height: 1.2),
+            ),
+          ),
+        ),
+      ));
+    }
+    if (chips.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Align(alignment: Alignment.centerLeft, child: Wrap(spacing: 6, runSpacing: 6, children: chips)),
     );
   }
 
@@ -1779,7 +1927,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     if (players.isEmpty) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 8),
-        child: Text('没有存活玩家', style: TextStyle(color: AppColors.muted, fontSize: 12)),
+        child: Text('没有玩家', style: TextStyle(color: AppColors.muted, fontSize: 12)),
       );
     }
     return LayoutBuilder(
@@ -1793,7 +1941,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
           children: [
             for (final p in players)
               Builder(builder: (context) {
-                final reason = disabledReason?.call(p) ?? '';
+                final reason = !p.alive ? '已出局' : (disabledReason?.call(p) ?? '');
                 final disabled = reason.isNotEmpty;
                 final active = selected == p.seat;
                 return SizedBox(
@@ -1857,21 +2005,25 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     final locked = g.nightLocked;
     final role = st.role;
     final isClose = st.key.startsWith('close:');
+    final pos = _currentPos();
+    final summary = _nightSummary(g, st, pos.steps, pos.idx);
 
     if (st.phase == 'night' && st.key != 'night_close') {
       if (isClose) {
         return _panelShell([
-          _panelHead('本夜记录', g),
+          _panelHead('本夜记录'),
+          summary,
           _recordRow(_roleRecordText(role ?? '', g), top: false),
         ]);
       }
       if (st.action == 'guard') {
         final lastSeat = g.lastGuardRound == g.round - 1 ? g.lastGuardSeat : null;
         return _panelShell([
-          _panelHead('守卫行动', g),
+          _panelHead('守卫行动'),
+          summary,
           _hintText('选择本夜守护目标${lastSeat != null ? '；$lastSeat 号昨夜已守，不可连守' : ''}。'),
           _seatPicker(
-            _alivePlayersSorted(),
+            _allPlayersSorted(),
             selected: c.guardTarget,
             disabledReason: (p) {
               if (locked) return '已结算';
@@ -1899,10 +2051,11 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
       }
       if (st.action == 'wolf') {
         return _panelShell([
-          _panelHead('狼队行动', g),
+          _panelHead('狼队行动'),
+          summary,
           _hintText('确认狼队后选择今晚袭击目标；可自刀或空刀。'),
           _seatPicker(
-            _alivePlayersSorted(),
+            _allPlayersSorted(),
             selected: c.wolfTarget,
             disabledReason: (p) => locked ? '已结算' : '',
             onTap: (p) => _commitFlow((g) {
@@ -1928,15 +2081,17 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
       if (st.action == 'wolf_child') {
         if (g.wolfChildModel != null || g.wolfChildDecidedRound > 0) {
           return _panelShell([
-            _panelHead('狼孩子行动', g),
+            _panelHead('狼孩子行动'),
+            summary,
             _recordRow(_roleRecordText('wolf_child', g), top: false),
           ]);
         }
         return _panelShell([
-          _panelHead('狼孩子行动', g),
+          _panelHead('狼孩子行动'),
+          summary,
           _hintText('首夜选择一名榜样；榜样出局后，下一夜进入狼队。'),
           _seatPicker(
-            _alivePlayersSorted(),
+            _allPlayersSorted(),
             selected: null,
             disabledReason: (p) {
               if (locked) return '已结算';
@@ -1965,10 +2120,11 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
       if (st.action == 'seer') {
         final hasResult = c.seerDone && c.seerTarget != null && c.seerResult != null;
         return _panelShell([
-          _panelHead('预言家查验', g),
+          _panelHead('预言家查验'),
+          summary,
           _hintText('选择查验目标，结果只给上帝看。'),
           _seatPicker(
-            _alivePlayersSorted(),
+            _allPlayersSorted(),
             selected: c.seerTarget,
             disabledReason: (p) => locked ? '已结算' : '',
             onTap: (p) => _commitFlow((g) {
@@ -2030,7 +2186,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
         final canSave = _canWitchSave(g);
         final canPoison = g.poison;
         return _panelShell([
-          _panelHead('女巫行动', g),
+          _panelHead('女巫行动', right: '解药${g.antidote ? '可用' : '已用'} · 毒药${g.poison ? '可用' : '已用'}'),
+          summary,
           _hintText(info),
           Row(
             children: [
@@ -2074,7 +2231,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
             const SizedBox(height: 10),
             _hintText('选择毒药目标（每晚解药/毒药最多用一瓶）。'),
             _seatPicker(
-              _alivePlayersSorted(),
+              _allPlayersSorted(),
               selected: c.witchPoison,
               onTap: (p) => _commitFlow((g) {
                 g.cur.witchDone = true;
@@ -2103,12 +2260,12 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     final d = g.dawn;
     if (!(d.resolved && d.round == g.round)) {
       return _panelShell([
-        _panelHead('天亮结算', g),
+        _panelHead('天亮结算'),
         _hintText('点击“下一步”将自动结算本夜。'),
       ]);
     }
     return _panelShell([
-      _panelHead('天亮结算', g),
+      _panelHead('天亮结算'),
       if (st.key == 'day_break')
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
@@ -2145,7 +2302,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     if (g.day.round == g.round && g.day.knightDone) {
       final win = g.day.knightResult == 'win';
       return _panelShell([
-        _panelHead('骑士决斗', g),
+        _panelHead('骑士决斗'),
         Text(
           win ? '决斗 ${g.day.knightTarget} 号 · 对方是狼人，对方出局' : '决斗 ${g.day.knightTarget} 号 · 对方是好人，骑士出局',
           style: const TextStyle(color: AppColors.white, fontSize: 17, fontWeight: FontWeight.w800, height: 1.4),
@@ -2157,12 +2314,12 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     final hasKnight = alive.any((p) => p.role == 'knight');
     if (!hasKnight) {
       return _panelShell([
-        _panelHead('骑士决斗', g),
+        _panelHead('骑士决斗'),
         _hintText('骑士已出局，本步跳过。'),
       ]);
     }
     return _panelShell([
-      _panelHead('骑士决斗', g),
+      _panelHead('骑士决斗'),
       _hintText('选择决斗对象；对方是狼人则对方出局，否则骑士出局。'),
       _seatPicker(
         alive,
@@ -2181,44 +2338,32 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   }
 
   Widget _buildAmbientBar() {
-    final amb = _audio.currentAmbient;
     final muted = _audio.muted;
-    Widget item(String key, String label, bool active) {
-      return Expanded(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 3),
-          child: Material(
-            color: active ? AppColors.white : AppColors.surface,
-            borderRadius: BorderRadius.circular(13),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: () => _onAmbientTap(key),
-              child: SizedBox(
-                height: 44,
-                child: Center(
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      color: active ? AppColors.black : AppColors.gray,
-                      fontSize: 13,
-                      fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                    ),
+    return Center(
+      child: SizedBox(
+        width: 176,
+        child: Material(
+          color: muted ? AppColors.white : AppColors.surface,
+          borderRadius: BorderRadius.circular(13),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => _onAmbientTap('mute'),
+            child: SizedBox(
+              height: 42,
+              child: Center(
+                child: Text(
+                  muted ? '已静音' : '静音',
+                  style: TextStyle(
+                    color: muted ? AppColors.black : AppColors.gray,
+                    fontSize: 13,
+                    fontWeight: muted ? FontWeight.w700 : FontWeight.w600,
                   ),
                 ),
               ),
             ),
           ),
         ),
-      );
-    }
-
-    return Row(
-      children: [
-        item('howl', '狼嚎', false),
-        item('night', '夜晚', amb == 'night_ambience'),
-        item('day', '白天', amb == 'day_ambient'),
-        item('mute', muted ? '已静音' : '静音', muted),
-      ],
+      ),
     );
   }
 
