@@ -48,7 +48,7 @@
 - `http`（房间状态轮询与动作上报）、`shared_preferences`（本地凭证）、`qr_flutter`（入座二维码）
 - `audioplayers`（旁白 / 音效 / 环境音）、`wakelock_plus`（上帝端房间与玩家身份牌常亮）
 - 中转 API：`https://werewolf-relay-xskskkyfad.cn-hangzhou.fcapp.run`
-- 玩家二维码指向网页版：`https://jing-wui.github.io/Games/werewolf/play.html?room=<roomId>`
+- 玩家二维码指向网页版：`https://jing-wui.github.io/Games/werewolf/players/?room=<roomId>`
 
 ## 开发与构建
 
