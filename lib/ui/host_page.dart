@@ -1039,7 +1039,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   Future<void> _openSettings() async {
     final r = _room;
     if (r == null) return;
-    final saved = await showModalBottomSheet<bool>(
+    final action = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
@@ -1054,9 +1054,15 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
           }
           return '保存失败：${errorText(j)}';
         },
+        onReopen: () => Navigator.of(ctx).pop('reopen'),
       ),
     );
-    if (saved == true && mounted) showAppToast(context, '已保存');
+    if (!mounted || action == null) return;
+    if (action == 'saved') {
+      showAppToast(context, '已保存');
+    } else if (action == 'reopen') {
+      await _doReopen();
+    }
   }
 
   Future<void> _openProgress({String initialTab = 'flow'}) async {
@@ -2989,11 +2995,17 @@ class _SegButton extends StatelessWidget {
 }
 
 class _SettingsSheet extends StatefulWidget {
-  const _SettingsSheet({required this.room, required this.playerCount, required this.onSave});
+  const _SettingsSheet({
+    required this.room,
+    required this.playerCount,
+    required this.onSave,
+    required this.onReopen,
+  });
 
   final GodRoom room;
   final int playerCount;
   final Future<String?> Function(Map<String, dynamic> settings) onSave;
+  final VoidCallback onReopen;
 
   @override
   State<_SettingsSheet> createState() => _SettingsSheetState();
@@ -3102,7 +3114,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       });
       return;
     }
-    Navigator.of(context).pop(true);
+    Navigator.of(context).pop('saved');
   }
 
   @override
@@ -3241,6 +3253,14 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                   children: [
                     if (_error.isNotEmpty) ...[ErrorBanner(_error), const SizedBox(height: 10)],
                     AppButton(label: '保存', loading: _saving, onTap: _saving ? null : _save),
+                    const SizedBox(height: 10),
+                    AppButton(
+                      label: '新开房间（重新扫码）',
+                      kind: AppButtonKind.secondary,
+                      height: 44,
+                      fontSize: 13,
+                      onTap: _saving ? null : widget.onReopen,
+                    ),
                   ],
                 ),
               ),
