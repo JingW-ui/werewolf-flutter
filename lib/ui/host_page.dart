@@ -955,15 +955,6 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     _playWin(r.winner == 'wolf' ? 'wolf' : 'good');
   }
 
-  Future<void> _testAudio() async {
-    _audio.unlock();
-    if (_audio.muted) {
-      await _audio.setMuted(false);
-      if (mounted && !_disposed) _setState(() {});
-    }
-    _audio.oneShot('wolf_howl', 0.8);
-  }
-
   void _onAmbientTap(String key) {
     _audio.unlock();
     if (key == 'howl') {
@@ -1889,14 +1880,6 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                AppButton(
-                  label: '试音 · 狼嚎',
-                  kind: AppButtonKind.secondary,
-                  height: 46,
-                  fontSize: 14,
-                  onTap: _testAudio,
-                ),
-                const SizedBox(height: 10),
                 if (reason.isNotEmpty) ...[
                   Text(reason, style: const TextStyle(color: AppColors.muted, fontSize: 13)),
                   const SizedBox(height: 10),
