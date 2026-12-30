@@ -31,6 +31,7 @@ const Map<String, String> _joinErrors = {
   'room_started': '游戏已经开始了，无法中途加入',
   'room_full': '房间已满员',
   'name_taken': '昵称已被占用，换一个吧',
+  'room_moved': '房间已更换，正在进入新房间…',
   'network': '网络不通，请检查网络后重试',
   'timeout': '请求超时，请再点一次',
 };
@@ -74,6 +75,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   String _joinError = '';
   bool _autoNick = true;
   int _joinTries = 0;
+  int _movedJoinTries = 0;
+  bool _followingMove = false;
 
   String _lastRoleKey = '';
   String _lastStatus = '';
@@ -236,6 +239,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       _seat = asInt(j['seat']);
       _name = name;
       _joinTries = 0;
+      _movedJoinTries = 0;
       _lastRoleKey = '';
       _lastStatus = '';
       _lastRound = 0;
@@ -251,6 +255,20 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       await WwStorage.savePlayer(room, PlayerSession(token: _token, name: name, seat: _seat));
       _enterRoom();
       return;
+    }
+    if (j['error'] == 'room_moved' && j['roomId'] != null && _movedJoinTries < 3) {
+      final moved = normRoom(asStr(j['roomId']));
+      if (moved.length == 4 && moved != room) {
+        _movedJoinTries++;
+        _setState(() {
+          _joining = false;
+          _roomController.text = moved;
+          _roomId = moved;
+          _joinError = '';
+        });
+        await _doJoin();
+        return;
+      }
     }
     if (j['error'] == 'name_taken' && _autoNick && _joinTries < 5) {
       _joinTries++;
@@ -271,6 +289,100 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       _failCount = 0;
     });
     _startPolling();
+  }
+
+  /// 上帝重开房间后，旧房间会返回 room_moved；用原昵称自动入座新房间并继续轮询。
+  Future<void> _followMovedRoom(String newRoom) async {
+    if (newRoom.length != 4 || _followingMove || newRoom == _roomId) return;
+    _followingMove = true;
+    final oldRoom = _roomId;
+    var effectiveName = _name.isNotEmpty ? _name : _nameController.text.trim();
+    await WwStorage.clearPlayer(oldRoom);
+    if (!mounted || _disposed) {
+      _followingMove = false;
+      return;
+    }
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _autoTimer?.cancel();
+    _autoTimer = null;
+    _flipController.value = 0;
+    _setState(() {
+      _roomId = newRoom;
+      _roomController.text = newRoom;
+      _nameController.text = effectiveName;
+      _token = '';
+      _seat = 0;
+      _version = null;
+      _state = null;
+      _entered = true;
+      _restoring = false;
+      _netText = '';
+      _failCount = 0;
+      _lastRoleKey = '';
+      _lastStatus = '';
+      _lastRound = 0;
+      _lastPlayedAt = null;
+      _lastDead = false;
+      _flipped = false;
+      _joinError = '';
+    });
+    var j = await _api.join(newRoom, effectiveName);
+    if (!mounted || _disposed) {
+      _followingMove = false;
+      return;
+    }
+    if (j['error'] == 'name_taken') {
+      _fillRandomNick(exclude: effectiveName, keepAuto: true);
+      effectiveName = _nameController.text.trim();
+      j = await _api.join(newRoom, effectiveName);
+      if (!mounted || _disposed) {
+        _followingMove = false;
+        return;
+      }
+    }
+    if (j['ok'] == true && j['playerToken'] != null) {
+      _token = asStr(j['playerToken']);
+      _seat = asInt(j['seat']);
+      _name = effectiveName;
+      _joinTries = 0;
+      _movedJoinTries = 0;
+      _followingMove = false;
+      await WwStorage.savePlayer(newRoom, PlayerSession(token: _token, name: _name, seat: _seat));
+      if (!mounted || _disposed) return;
+      _setState(() {
+        _entered = true;
+        _joinError = '';
+        _restoring = false;
+      });
+      showAppToast(context, '房间已更换，已自动进入 $newRoom 房间', ms: 3200);
+      _enterRoom();
+      return;
+    }
+    if (j['error'] == 'room_moved' && j['roomId'] != null) {
+      final next = normRoom(asStr(j['roomId']));
+      _followingMove = false;
+      if (next.length == 4 && next != newRoom) {
+        await _followMovedRoom(next);
+        return;
+      }
+    }
+    _followingMove = false;
+    await WwStorage.clearPlayer(newRoom);
+    if (!mounted || _disposed) return;
+    _setState(() {
+      _token = '';
+      _seat = 0;
+      _state = null;
+      _version = null;
+      _entered = false;
+      _restoring = false;
+      _roomController.text = newRoom;
+      _roomId = newRoom;
+      _nameController.text = effectiveName;
+      _joinError = j['error'] == 'name_taken' ? '新房间昵称冲突，请确认昵称后重新入座' : _joinErr(j);
+    });
+    _updateWake(false);
   }
 
   // ---------------- 轮询 ----------------
@@ -325,6 +437,9 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
         _joinError = '座位已失效，请重新入座';
       });
       _updateWake(false);
+    } else if (j['error'] == 'room_moved' && j['roomId'] != null) {
+      _pollTimer?.cancel();
+      await _followMovedRoom(normRoom(asStr(j['roomId'])));
     } else if (j['error'] == 'room_not_found' || j['error'] == 'room_expired') {
       _pollTimer?.cancel();
       _setState(() {
@@ -396,7 +511,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     } else if (deadVibrate) {
       HapticFeedback.heavyImpact();
     }
-    final wantWake = s.status != 'lobby' && s.myRole != null;
+    final wantWake = s.status == 'lobby' || s.myRole != null;
     unawaited(_updateWake(wantWake));
   }
 
@@ -665,10 +780,74 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     );
   }
 
+  Widget _waitCardBack({double opacity = 1}) {
+    return Opacity(
+      opacity: opacity,
+      child: Container(
+        width: 54,
+        height: 81,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(7),
+          border: Border.all(color: AppColors.line),
+          boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 10, offset: Offset(0, 4))],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: Image.asset('assets/cards/back.webp', fit: BoxFit.cover),
+        ),
+      ),
+    );
+  }
+
+  Widget _waitPlayerChip(PublicPlayer p, int seat) {
+    final me = p.seat == seat;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: me ? AppColors.white : AppColors.black,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: me ? AppColors.white : (p.isBot ? AppColors.line : AppColors.surface3)),
+      ),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: '${p.seat} ',
+              style: TextStyle(
+                color: me ? AppColors.black : AppColors.dim,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            TextSpan(
+              text: p.name,
+              style: TextStyle(
+                color: me ? AppColors.black : (p.isBot ? AppColors.muted : AppColors.gray),
+                fontSize: 12,
+                fontWeight: me ? FontWeight.w700 : FontWeight.w500,
+              ),
+            ),
+            if (me)
+              const TextSpan(
+                text: '  你',
+                style: TextStyle(color: AppColors.black, fontSize: 10, fontWeight: FontWeight.w700),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildWait(PlayerRoom? st) {
     final seat = st?.seat ?? _seat;
     final name = (st?.name ?? _name).isEmpty ? _nameController.text.trim() : (st?.name ?? _name);
     final count = st?.playerCount ?? 0;
+    final maxPlayers = st?.maxPlayers ?? 20;
+    final syncing = st != null && st.status != 'lobby';
+    final players = List<PublicPlayer>.from(st?.players ?? const <PublicPlayer>[])
+      ..sort((a, b) => a.seat.compareTo(b.seat));
+    final progress = maxPlayers > 0 ? (count / maxPlayers).clamp(0.0, 1.0).toDouble() : 0.0;
     return Column(
       children: [
         TopBar(
@@ -682,41 +861,149 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
           ),
         ),
         Expanded(
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 28),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                    decoration: BoxDecoration(color: AppColors.surface2, borderRadius: BorderRadius.circular(999)),
-                    child: Text(
-                      seat > 0 ? '$seat 号' : '— 号',
-                      style: const TextStyle(color: AppColors.white, fontSize: 16, fontWeight: FontWeight.w800),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              return SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: math.max(0, constraints.maxHeight - 32)),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 400),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: AppColors.line),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(
+                              width: 120,
+                              height: 86,
+                              child: Stack(
+                                alignment: Alignment.center,
+                                children: [
+                                  Transform.translate(
+                                    offset: const Offset(-24, 0),
+                                    child: Transform.rotate(angle: -0.18, child: _waitCardBack(opacity: .45)),
+                                  ),
+                                  Transform.translate(
+                                    offset: const Offset(24, 0),
+                                    child: Transform.rotate(angle: 0.18, child: _waitCardBack(opacity: .45)),
+                                  ),
+                                  _waitCardBack(opacity: .95),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            const Text(
+                              '等待上帝发牌',
+                              style: TextStyle(color: AppColors.white, fontSize: 18, fontWeight: FontWeight.w700, letterSpacing: 1),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              syncing ? '正在同步你的身份牌…' : '上帝正在准备本局身份牌，请稍候',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5),
+                            ),
+                            const SizedBox(height: 18),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                                  decoration: BoxDecoration(color: AppColors.white, borderRadius: BorderRadius.circular(999)),
+                                  child: Text(
+                                    seat > 0 ? '$seat 号' : '— 号',
+                                    style: const TextStyle(
+                                      color: AppColors.black,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w800,
+                                      fontFeatures: [FontFeature.tabularFigures()],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Flexible(
+                                  child: Text(
+                                    name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(color: AppColors.white, fontSize: 16, fontWeight: FontWeight.w600),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 20),
+                            Row(
+                              children: [
+                                const Text('已入座', style: TextStyle(color: AppColors.muted, fontSize: 12)),
+                                const Spacer(),
+                                Text(
+                                  '$count / $maxPlayers 人',
+                                  style: const TextStyle(
+                                    color: AppColors.white,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    fontFeatures: [FontFeature.tabularFigures()],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(999),
+                              child: SizedBox(
+                                height: 4,
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    Container(color: AppColors.surface3),
+                                    FractionallySizedBox(
+                                      widthFactor: progress,
+                                      alignment: Alignment.centerLeft,
+                                      child: Container(color: AppColors.white),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (players.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(maxHeight: 170),
+                                child: SingleChildScrollView(
+                                  child: Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    alignment: WrapAlignment.center,
+                                    children: [
+                                      for (final p in players) _waitPlayerChip(p, seat),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 14),
+                            Text(
+                              syncing ? '请稍候，身份牌同步后会自动亮起' : '发牌后身份牌会自动亮起 3 秒\n也可随时轻触牌面查看',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: AppColors.dim, fontSize: 11, height: 1.6),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  Text(
-                    name,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: AppColors.white, fontSize: 28, fontWeight: FontWeight.w800, letterSpacing: 1),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    '$count 人已入座',
-                    style: const TextStyle(color: AppColors.gray, fontSize: 14, fontFeatures: [FontFeature.tabularFigures()]),
-                  ),
-                  const SizedBox(height: 36),
-                  const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.dim)),
-                  const SizedBox(height: 14),
-                  const Text('等待上帝发牌', style: TextStyle(color: AppColors.muted, fontSize: 13, letterSpacing: 1)),
-                ],
-              ),
-            ),
+                ),
+              );
+            },
           ),
         ),
-        const SizedBox(height: 20),
       ],
     );
   }

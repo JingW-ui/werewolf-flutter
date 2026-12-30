@@ -275,3 +275,24 @@ String boardText(Map<String, int> counts) {
   }
   return parts.isEmpty ? '（空）' : parts.join(' · ');
 }
+
+/// 按当前板子构成生成双方获胜规则说明（标准屠边），与网页版 roles.js 一致。
+String goodWinRule(Map<String, int> counts) {
+  return '所有狼人阵营出局（含白狼王；狼孩子变狼后计入狼人阵营）。';
+}
+
+String wolfWinRule(Map<String, int> counts) {
+  int num(String k) => (counts[k] ?? 0) < 0 ? 0 : (counts[k] ?? 0);
+  final gods = num('seer') + num('witch') + num('hunter') + num('guard') + num('knight') + num('wolf_child');
+  final villagers = num('villager');
+  if (villagers > 0 && gods > 0) {
+    return '屠边：所有平民（$villagers 人）出局，或所有神职/特殊（$gods 人）出局。';
+  }
+  if (villagers > 0) {
+    return '屠边：所有平民（$villagers 人）出局即获胜（本板无神职）。';
+  }
+  if (gods > 0) {
+    return '屠边：所有神职/特殊（$gods 人）出局即获胜（本板无平民）。';
+  }
+  return '消灭全部好人即获胜。';
+}

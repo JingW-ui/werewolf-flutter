@@ -31,6 +31,7 @@ class PlayerRec {
     this.role,
     this.alive = true,
     this.joinedAt = 0,
+    this.isBot = false,
   });
 
   final int seat;
@@ -38,6 +39,7 @@ class PlayerRec {
   final String? role;
   bool alive;
   final int joinedAt;
+  final bool isBot;
 
   factory PlayerRec.fromJson(Map<String, dynamic> j) => PlayerRec(
         seat: asInt(j['seat']),
@@ -45,6 +47,7 @@ class PlayerRec {
         role: j['role'] == null ? null : asStr(j['role']),
         alive: asBool(j['alive'], true),
         joinedAt: asInt(j['joinedAt']),
+        isBot: asBool(j['isBot']),
       );
 }
 
@@ -166,16 +169,18 @@ class GodRoom {
 }
 
 class PublicPlayer {
-  PublicPlayer({required this.seat, required this.name, required this.alive});
+  PublicPlayer({required this.seat, required this.name, required this.alive, this.isBot = false});
 
   final int seat;
   final String name;
   final bool alive;
+  final bool isBot;
 
   factory PublicPlayer.fromJson(Map<String, dynamic> j) => PublicPlayer(
         seat: asInt(j['seat']),
         name: asStr(j['name']),
         alive: asBool(j['alive'], true),
+        isBot: asBool(j['isBot']),
       );
 }
 
@@ -192,6 +197,8 @@ class PlayerRoom {
     required this.myRole,
     required this.alive,
     required this.playerCount,
+    required this.maxPlayers,
+    required this.locked,
     required this.players,
     required this.playedAt,
     required this.updatedAt,
@@ -208,6 +215,8 @@ class PlayerRoom {
   final String? myRole;
   final bool alive;
   final int playerCount;
+  final int maxPlayers;
+  final bool locked;
   final List<PublicPlayer> players;
   final int? playedAt;
   final int updatedAt;
@@ -230,6 +239,8 @@ class PlayerRoom {
       myRole: j['myRole'] == null ? null : asStr(j['myRole']),
       alive: asBool(j['alive'], true),
       playerCount: asInt(j['playerCount']),
+      maxPlayers: asInt(j['maxPlayers'], 20),
+      locked: asBool(j['locked']),
       players: players,
       playedAt: asNullableInt(j['playedAt']),
       updatedAt: asInt(j['updatedAt']),

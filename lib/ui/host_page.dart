@@ -1097,10 +1097,10 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
         _shuffleJustFinished = false;
       });
       await WwStorage.saveHost(HostSession(roomId: _roomId, godToken: _godToken));
-      // 新房间创建成功后再重置旧房间，避免占号失败时把旧局清掉
-      unawaited(_api.action(oldRoomId, oldToken, 'reset'));
+      // 新房间创建成功后再把旧房间标记为已迁移，玩家端会自动跟随新房间
+      unawaited(_api.action(oldRoomId, oldToken, 'redirect', {'roomId': _roomId}));
       if (!mounted || _disposed) return;
-      showAppToast(context, '已重开房间，请让玩家重新扫码入座', ms: 3200);
+      showAppToast(context, '已重开房间，玩家端会自动进入新房间', ms: 3200);
       _enterMain();
     } else {
       showAppToast(context, '重开失败：${errorText(j)}', ms: 3600);
@@ -1582,7 +1582,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                 _SheetMenuItem(label: '下一把（相同板子）', onTap: () => Navigator.pop(ctx, 'next')),
                 divider(),
               ],
-              _SheetMenuItem(label: '重开房间（重新扫码）', muted: true, onTap: () => Navigator.pop(ctx, 'reopen')),
+              _SheetMenuItem(label: '重开房间', muted: true, onTap: () => Navigator.pop(ctx, 'reopen')),
               _SheetMenuItem(label: '回到大厅', muted: true, onTap: () => Navigator.pop(ctx, 'reset')),
             ],
           ),
@@ -1938,15 +1938,45 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
   }
 
   Future<void> _kickPlayer(PlayerRec p) async {
-    final ok = await showAppConfirm(
-      context,
-      title: '移出 ${p.seat} 号 · ${p.name}？',
-      message: '该玩家会离开当前房间，之后可重新扫码入座。',
-      confirmText: '移出',
-    );
-    if (!ok || !mounted) return;
+    if (!p.isBot) {
+      final ok = await showAppConfirm(
+        context,
+        title: '移出 ${p.seat} 号 · ${p.name}？',
+        message: '该玩家会离开当前房间，之后可重新扫码入座。',
+        confirmText: '移出',
+      );
+      if (!ok || !mounted) return;
+    }
     _vibrate();
-    await _action('kick', {'seat': p.seat});
+    final j = await _action('kick', {'seat': p.seat});
+    if (p.isBot && j['ok'] == true && mounted) {
+      showAppToast(context, '已移出 ${p.name}');
+    }
+  }
+
+  Future<void> _addBots(int count) async {
+    final r = _room;
+    if (r == null || !r.isLobby || count <= 0) return;
+    _vibrate();
+    final before = _playerCount;
+    final j = await _action('addBots', {'count': count});
+    if (!mounted || _disposed) return;
+    if (j['ok'] == true) {
+      final added = _playerCount - before;
+      showAppToast(context, '已添加 $added 名人机');
+    }
+  }
+
+  Future<void> _clearBots() async {
+    final r = _room;
+    if (r == null || !r.isLobby) return;
+    _vibrate();
+    final j = await _action('clearBots');
+    if (!mounted || _disposed) return;
+    if (j['ok'] == true) {
+      final removed = asInt(j['removed']);
+      showAppToast(context, removed > 0 ? '已清空 $removed 名人机' : '没有可清空的人机');
+    }
   }
 
   Future<void> _toggleLobbyLock() async {
@@ -1975,6 +2005,9 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
         ? '正在洗牌，完成后即可发牌'
         : (n < kMinPlayers ? '至少 2 人入座' : (b.valid ? '' : b.reason));
     final players = List<PlayerRec>.from(r.players)..sort((a, b) => a.seat.compareTo(b.seat));
+    final botCount = players.where((p) => p.isBot).length;
+    final botTarget = 12 < r.maxPlayers ? 12 : r.maxPlayers;
+    final fillAdd = botTarget - n > 0 ? botTarget - n : 0;
     final qrCollapsed = _qrCollapsed || (n >= 10 && !_qrTouched);
     final canStart = reason.isEmpty && !_shuffling;
 
@@ -2104,8 +2137,35 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                             ),
                           ],
                         ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            _LobbyMiniButton(
+                              label: '＋ 添加人机',
+                              onTap: n < r.maxPlayers ? () => _addBots(1) : null,
+                            ),
+                            if (fillAdd > 0)
+                              _LobbyMiniButton(
+                                label: '补到 $botTarget 人（+$fillAdd）',
+                                onTap: () => _addBots(fillAdd),
+                              ),
+                            if (botCount > 0)
+                              _LobbyMiniButton(label: '清空人机', onTap: _clearBots),
+                          ],
+                        ),
+                        if (botCount > 0) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            '$botCount 名人机仅用于上帝排练或补位，点击人机座位可移出',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: AppColors.dim, fontSize: 11, height: 1.4),
+                          ),
+                        ],
                         if (players.isNotEmpty) ...[
-                          const SizedBox(height: 18),
+                          const SizedBox(height: 14),
                           Wrap(
                             alignment: WrapAlignment.center,
                             spacing: 8,
@@ -2113,8 +2173,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                             children: [
                               for (final p in players)
                                 Material(
-                                  color: AppColors.surface,
-                                  shape: const StadiumBorder(),
+                                  color: p.isBot ? AppColors.surface2 : AppColors.surface,
+                                  shape: p.isBot ? const StadiumBorder(side: BorderSide(color: AppColors.line)) : const StadiumBorder(),
                                   clipBehavior: Clip.antiAlias,
                                   child: InkWell(
                                     onTap: () => _kickPlayer(p),
@@ -2127,7 +2187,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                                             TextSpan(
                                               children: [
                                                 TextSpan(text: '${p.seat}', style: const TextStyle(color: AppColors.white, fontWeight: FontWeight.w800, fontSize: 13)),
-                                                TextSpan(text: '  ${p.name}', style: const TextStyle(color: AppColors.gray, fontSize: 13)),
+                                                TextSpan(text: '  ${p.name}', style: TextStyle(color: p.isBot ? AppColors.muted : AppColors.gray, fontSize: 13)),
                                               ],
                                             ),
                                           ),
@@ -3446,7 +3506,7 @@ class _ReopenRoomSheetState extends State<_ReopenRoomSheet> {
               const Text('新开房间', style: TextStyle(color: AppColors.white, fontSize: 19, fontWeight: FontWeight.w700)),
               const SizedBox(height: 8),
               const Text(
-                '当前房间作废，将生成新的房间号与二维码，玩家需要重新扫码入座。',
+                '当前房间作废，将生成新的房间号与二维码；已在线的玩家端会自动跟随到新房间。',
                 style: TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5),
               ),
               const SizedBox(height: 18),
@@ -3693,7 +3753,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                     AppButton(label: '保存', loading: _saving, onTap: _saving ? null : _save),
                     const SizedBox(height: 10),
                     AppButton(
-                      label: '新开房间（重新扫码）',
+                      label: '新开房间',
                       kind: AppButtonKind.secondary,
                       height: 44,
                       fontSize: 13,
@@ -3736,6 +3796,20 @@ class _BoardSheetState extends State<_BoardSheet> {
 
   int get _n => widget.playerCount;
   int get _nn => _n < 2 ? 2 : _n;
+  Widget _winRuleRow(String label, String rule) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 56,
+          child: Text(label, style: const TextStyle(color: AppColors.white, fontSize: 12, fontWeight: FontWeight.w700, height: 1.45)),
+        ),
+        Expanded(
+          child: Text(rule, style: const TextStyle(color: AppColors.gray, fontSize: 12, height: 1.45)),
+        ),
+      ],
+    );
+  }
   int get _total {
     var total = 0;
     for (final k in kRoleOrder) {
@@ -3986,6 +4060,20 @@ class _BoardSheetState extends State<_BoardSheet> {
                     ),
                     const SizedBox(height: 8),
                     Text(summary, style: TextStyle(color: summaryColor, fontSize: 12, height: 1.45, fontWeight: summaryColor == AppColors.white ? FontWeight.w600 : FontWeight.w400)),
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.only(top: 10),
+                      decoration: const BoxDecoration(border: Border(top: BorderSide(color: AppColors.line))),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _winRuleRow('好人获胜', goodWinRule(isManual ? _manual : autoMap)),
+                          const SizedBox(height: 4),
+                          _winRuleRow('狼人获胜', wolfWinRule(isManual ? _manual : autoMap)),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -4060,8 +4148,7 @@ class _BoardSheetState extends State<_BoardSheet> {
     );
   }
 
-  List<Widget> _buildAuto(Map<String, int> autoMap) {
-    return [
+  List<Widget> _buildAuto(Map<String, int> autoMap) {    return [
       Wrap(
         spacing: 8,
         runSpacing: 8,
@@ -4229,6 +4316,35 @@ class _MiniStepButton extends StatelessWidget {
           width: 26,
           height: 26,
           child: Icon(icon, size: 15, color: onTap == null ? AppColors.dim : AppColors.white),
+        ),
+      ),
+    );
+  }
+}
+
+class _LobbyMiniButton extends StatelessWidget {
+  const _LobbyMiniButton({required this.label, this.onTap});
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: onTap == null ? AppColors.surface : AppColors.surface2,
+      shape: StadiumBorder(side: BorderSide(color: onTap == null ? AppColors.line : AppColors.surface3)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 7),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: onTap == null ? AppColors.dim : AppColors.gray,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
         ),
       ),
     );
