@@ -25,6 +25,18 @@ class HostPage extends StatefulWidget {
 
 const int kMinimalThreshold = 8;
 
+class _BoardGroup {
+  const _BoardGroup(this.label, this.roles);
+  final String label;
+  final List<String> roles;
+}
+
+const List<_BoardGroup> _kBoardGroups = [
+  _BoardGroup('狼人阵营', ['werewolf', 'white_wolf_king']),
+  _BoardGroup('神职 / 特殊', ['seer', 'witch', 'guard', 'hunter', 'knight', 'wolf_child']),
+  _BoardGroup('平民', ['villager']),
+];
+
 class _CurrentBoard {
   const _CurrentBoard({required this.valid, this.reason = '', this.roles = const [], this.counts = const {}, this.source = ''});
   final bool valid;
@@ -1226,13 +1238,19 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
   Future<void> _openSettings() async {
     final r = _room;
     if (r == null) return;
+    final b = _currentBoard();
+    final boardSummary = b.valid
+        ? '$_playerCount 人 · ${boardText(b.counts)}'
+        : (_playerCount < kMinPlayers ? '至少 2 人入座后自动匹配板子' : (b.reason.isEmpty ? '板子还没配好' : b.reason));
     final action = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      backgroundColor: AppColors.surface,
       builder: (ctx) => _SettingsSheet(
         room: r,
         playerCount: _playerCount,
+        boardSummary: boardSummary,
         onSave: (settings) async {
           final j = await _api.action(_roomId, _godToken, 'updateSettings', {'settings': settings});
           if (j['ok'] == true) {
@@ -1241,15 +1259,43 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
           }
           return '保存失败：${errorText(j)}';
         },
+        onBoard: () => Navigator.of(ctx).pop('board'),
         onReopen: () => Navigator.of(ctx).pop('reopen'),
       ),
     );
     if (!mounted || action == null) return;
     if (action == 'saved') {
       showAppToast(context, '已保存');
+    } else if (action == 'board') {
+      await _openBoardEditor();
     } else if (action == 'reopen') {
       await _doReopen();
     }
+  }
+
+  Future<void> _openBoardEditor() async {
+    final r = _room;
+    if (r == null) return;
+    final res = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: AppColors.surface,
+      builder: (ctx) => _BoardSheet(
+        room: r,
+        playerCount: _playerCount,
+        onSave: (payload) async {
+          final j = await _api.action(_roomId, _godToken, 'updateSettings', {'settings': payload});
+          if (j['ok'] == true) {
+            if (j['room'] is Map) _setState(() => _applyRoom(j));
+            return null;
+          }
+          return '保存失败：${errorText(j)}';
+        },
+      ),
+    );
+    if (!mounted || !_disposed || res == null) return;
+    if (res == 'saved') showAppToast(context, '板子已保存');
   }
 
   Future<void> _openProgress({String initialTab = 'flow'}) async {
@@ -2095,19 +2141,46 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                             ],
                           ),
                         ],
-                        if (b.valid && n >= kMinPlayers) ...[
+                        if (n >= kMinPlayers) ...[
                           const SizedBox(height: 22),
-                          Text(
-                            '本局板子 · $n 人：${boardText(b.counts)}',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(color: AppColors.muted, fontSize: 13, height: 1.5),
+                          Material(
+                            color: AppColors.surface,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              side: BorderSide(color: AppColors.line),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: _openBoardEditor,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        b.valid
+                                            ? '本局板子 · $n 人：${boardText(b.counts)}'
+                                            : '板子需要调整：${b.reason.isEmpty ? '板子还没配好' : b.reason}',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(color: b.valid ? AppColors.muted : AppColors.white, fontSize: 13, height: 1.5, fontWeight: b.valid ? FontWeight.w400 : FontWeight.w600),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    const Text('调整板子 ›', style: TextStyle(color: AppColors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+                                  ],
+                                ),
+                              ),
+                            ),
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            minimal ? '精简模式 · 只发牌与夜晚提词，不记牌' : '完整模式 · 自动记牌与结算',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(color: AppColors.dim, fontSize: 11, height: 1.45),
-                          ),
+                          if (b.valid) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              minimal ? '精简模式 · 只发牌与夜晚提词，不记牌' : '完整模式 · 自动记牌与结算',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: AppColors.dim, fontSize: 11, height: 1.45),
+                            ),
+                          ],
                         ],
                         if (_shuffleJustFinished && !_shuffling) ...[
                           const SizedBox(height: 10),
@@ -3417,13 +3490,17 @@ class _SettingsSheet extends StatefulWidget {
   const _SettingsSheet({
     required this.room,
     required this.playerCount,
+    required this.boardSummary,
     required this.onSave,
+    required this.onBoard,
     required this.onReopen,
   });
 
   final GodRoom room;
   final int playerCount;
+  final String boardSummary;
   final Future<String?> Function(Map<String, dynamic> settings) onSave;
+  final VoidCallback onBoard;
   final VoidCallback onReopen;
 
   @override
@@ -3432,8 +3509,6 @@ class _SettingsSheet extends StatefulWidget {
 
 class _SettingsSheetState extends State<_SettingsSheet> {
   late final TextEditingController _hostName;
-  late bool _manualMode;
-  late Map<String, int> _manual;
   late int _maxPlayers;
   late bool _locked;
   late bool _minimal;
@@ -3447,14 +3522,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     super.initState();
     final r = widget.room;
     _hostName = TextEditingController(text: r.hostName.isEmpty ? '上帝' : r.hostName);
-    _manualMode = r.settings.manual != null;
-    _manual = Map<String, int>.from(autoCounts(_n < 2 ? 2 : _n));
-    final savedManual = r.settings.manual;
-    if (savedManual != null) {
-      for (final k in kRoleOrder) {
-        _manual[k] = (savedManual[k] ?? 0).clamp(0, kMaxPlayers);
-      }
-    }
     _maxPlayers = r.maxPlayers.clamp(kMinPlayers, kMaxPlayers);
     _locked = r.locked;
     _minimal = r.settings.minimal ?? (widget.playerCount < kMinimalThreshold);
@@ -3464,20 +3531,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   void dispose() {
     _hostName.dispose();
     super.dispose();
-  }
-
-  String _manualSummary() {
-    if (_n < 2) return '至少 2 人入座后才能开局（当前 $_n 人）。';
-    var total = 0;
-    for (final k in kRoleOrder) {
-      total += _manual[k] ?? 0;
-    }
-    if (total != _n) return '角色总数 $total ≠ 玩家数 $_n';
-    final roles = manualToRoles(_manual, _n);
-    if (roles == null) return '角色配置不对';
-    final chk = checkBoard(roles, _n);
-    if (!chk.ok) return chk.reason;
-    return '手动板子 · 共 $total 张：${boardText(chk.counts)}';
   }
 
   Future<void> _save() async {
@@ -3491,33 +3544,8 @@ class _SettingsSheetState extends State<_SettingsSheet> {
       setState(() => _error = '人数上限不能小于已入座人数（$_n）');
       return;
     }
-    if (_manualMode && _n >= 2) {
-      var total = 0;
-      for (final k in kRoleOrder) {
-        total += _manual[k] ?? 0;
-      }
-      if (total != _n) {
-        setState(() => _error = '手动板子的角色总数（$total）必须等于当前玩家数（$_n）');
-        return;
-      }
-      final roles = manualToRoles(_manual, _n);
-      final chk = checkBoard(roles ?? const [], _n);
-      if (!chk.ok) {
-        setState(() => _error = chk.reason);
-        return;
-      }
-    }
 
-    Map<String, dynamic>? manualPayload;
-    if (_manualMode) {
-      manualPayload = {};
-      for (final k in kRoleOrder) {
-        if ((_manual[k] ?? 0) > 0) manualPayload[k] = _manual[k];
-      }
-    }
     final payload = <String, dynamic>{
-      'auto': !_manualMode,
-      'manual': manualPayload,
       'minimal': _minimal,
       'hostName': hostName,
       'maxPlayers': _maxPlayers,
@@ -3544,7 +3572,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
     final screenH = MediaQuery.of(context).size.height;
     final maxHeight = ((screenH - bottomInset) * 0.9).clamp(280.0, screenH).toDouble();
-    final autoCountsMap = autoCounts(_n < 2 ? 2 : _n);
 
     Widget label(String text) => Padding(
           padding: const EdgeInsets.only(bottom: 8, top: 18),
@@ -3568,6 +3595,38 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text('房间设置', style: TextStyle(color: AppColors.white, fontSize: 19, fontWeight: FontWeight.w700)),
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+                        decoration: BoxDecoration(color: AppColors.surface2, borderRadius: BorderRadius.circular(12)),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text('本局板子', style: TextStyle(color: AppColors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                                  const SizedBox(height: 3),
+                                  Text(widget.boardSummary, style: const TextStyle(color: AppColors.muted, fontSize: 12, height: 1.45)),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Material(
+                              color: Colors.transparent,
+                              borderRadius: BorderRadius.circular(8),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: widget.onBoard,
+                                child: const Padding(
+                                  padding: EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                                  child: Text('调整板子 ›', style: TextStyle(color: AppColors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                       label('上帝称呼'),
                       TextField(
                         controller: _hostName,
@@ -3621,67 +3680,6 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                           ],
                         ),
                       ),
-                      label('板子配置'),
-                      Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(color: AppColors.surface2, borderRadius: BorderRadius.circular(15)),
-                        child: Row(
-                          children: [
-                            _SegButton(
-                              label: '自动板子',
-                              active: !_manualMode,
-                              onTap: () => setState(() {
-                                _manualMode = false;
-                                _error = '';
-                              }),
-                            ),
-                            _SegButton(
-                              label: '手动板子',
-                              active: _manualMode,
-                              onTap: () => setState(() {
-                                _manualMode = true;
-                                _error = '';
-                              }),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      if (!_manualMode) ...[
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (final k in kRoleOrder)
-                              if ((autoCountsMap[k] ?? 0) > 0)
-                                _BoardChip(label: kRoles[k]!.name, count: autoCountsMap[k]!),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          '自动板子 · 共 ${_n < 2 ? 2 : _n} 张：${boardText(autoCountsMap)}',
-                          style: const TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5),
-                        ),
-                      ] else ...[
-                        for (final k in kRoleOrder)
-                          StepperRow(
-                            label: kRoles[k]!.name,
-                            sublabel: kRoles[k]!.en,
-                            value: _manual[k] ?? 0,
-                            min: 0,
-                            max: kMaxPlayers,
-                            onMinus: () => setState(() {
-                              _manual[k] = ((_manual[k] ?? 0) - 1).clamp(0, kMaxPlayers);
-                              _error = '';
-                            }),
-                            onPlus: () => setState(() {
-                              _manual[k] = ((_manual[k] ?? 0) + 1).clamp(0, kMaxPlayers);
-                              _error = '';
-                            }),
-                          ),
-                        const SizedBox(height: 8),
-                        Text(_manualSummary(), style: const TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5)),
-                      ],
                     ],
                   ),
                 ),
@@ -3706,6 +3704,575 @@ class _SettingsSheetState extends State<_SettingsSheet> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BoardSheet extends StatefulWidget {
+  const _BoardSheet({
+    required this.room,
+    required this.playerCount,
+    required this.onSave,
+  });
+
+  final GodRoom room;
+  final int playerCount;
+  final Future<String?> Function(Map<String, dynamic> payload) onSave;
+
+  @override
+  State<_BoardSheet> createState() => _BoardSheetState();
+}
+
+class _BoardSheetState extends State<_BoardSheet> {
+  late bool _manualMode;
+  late Map<String, int> _manual;
+  bool _showZero = false;
+  final Set<String> _openInfo = <String>{};
+  String _notice = '';
+  bool _noticeBad = false;
+  bool _saving = false;
+
+  int get _n => widget.playerCount;
+  int get _nn => _n < 2 ? 2 : _n;
+  int get _total {
+    var total = 0;
+    for (final k in kRoleOrder) {
+      total += _manual[k] ?? 0;
+    }
+    return total;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final saved = widget.room.settings.manual;
+    _manualMode = saved != null;
+    _manual = Map<String, int>.from(autoCounts(_nn));
+    if (saved != null) {
+      for (final k in kRoleOrder) {
+        _manual[k] = (saved[k] ?? 0).clamp(0, kMaxPlayers);
+      }
+    }
+  }
+
+  String _campText(Map<String, int> m) {
+    var wolf = 0, villager = 0, total = 0;
+    for (final k in kRoleOrder) {
+      final v = m[k] ?? 0;
+      total += v;
+      if (kRoles[k]?.team == 'wolf') wolf += v;
+      if (k == 'villager') villager += v;
+    }
+    return '狼 $wolf · 神职/特殊 ${total - wolf - villager} · 民 $villager';
+  }
+
+  void _setNotice(String msg, {bool bad = false}) {
+    if (!mounted) return;
+    setState(() {
+      _notice = msg;
+      _noticeBad = bad;
+    });
+  }
+
+  void _resetFromAuto() {
+    setState(() {
+      _manualMode = true;
+      _manual = Map<String, int>.from(autoCounts(_nn));
+      _showZero = false;
+      _notice = '已按当前 $_nn 人自动板子填充，可直接微调';
+      _noticeBad = false;
+    });
+  }
+
+  void _step(String k, int delta) {
+    final role = kRoles[k];
+    if (role == null) return;
+    if (delta > 0) {
+      if ((_manual[k] ?? 0) >= kMaxPlayers) {
+        _setNotice('单个角色最多 $kMaxPlayers 人', bad: true);
+        return;
+      }
+      if (_n >= 2 && _total >= _n) {
+        if (k != 'villager' && (_manual['villager'] ?? 0) > 0) {
+          setState(() {
+            _manual['villager'] = (_manual['villager'] ?? 0) - 1;
+            _manual[k] = (_manual[k] ?? 0) + 1;
+            _notice = '已用 1 名平民替换为「${role.name}」';
+            _noticeBad = false;
+          });
+        } else {
+          _setNotice('已配置满 $_n 人，请先减少其他角色', bad: true);
+        }
+        return;
+      }
+      setState(() {
+        _manual[k] = (_manual[k] ?? 0) + 1;
+        _notice = '';
+      });
+    } else {
+      if ((_manual[k] ?? 0) <= 0) return;
+      setState(() {
+        _manual[k] = (_manual[k] ?? 0) - 1;
+        _notice = '';
+      });
+    }
+  }
+
+  void _fillVillager() {
+    if (_n < 2) return;
+    final diff = _n - _total;
+    if (diff <= 0) return;
+    setState(() {
+      _manual['villager'] = (_manual['villager'] ?? 0) + diff;
+      _notice = '已用 $diff 名平民补齐';
+      _noticeBad = false;
+    });
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    if (_manualMode && _n >= 2) {
+      final total = _total;
+      if (total != _n) {
+        _setNotice('手动板子的角色总数（$total）必须等于当前玩家数（$_n）', bad: true);
+        return;
+      }
+      final roles = manualToRoles(_manual, _n);
+      final chk = checkBoard(roles ?? const [], _n);
+      if (!chk.ok) {
+        _setNotice(chk.reason, bad: true);
+        return;
+      }
+    }
+    Map<String, dynamic> payload;
+    if (_manualMode) {
+      final m = <String, int>{};
+      for (final k in kRoleOrder) {
+        final v = _manual[k] ?? 0;
+        if (v > 0) m[k] = v;
+      }
+      payload = {'auto': false, 'manual': m};
+    } else {
+      payload = {'auto': true, 'manual': null};
+    }
+    setState(() {
+      _saving = true;
+      _notice = '';
+    });
+    final err = await widget.onSave(payload);
+    if (!mounted) return;
+    if (err != null) {
+      setState(() {
+        _saving = false;
+        _notice = err;
+        _noticeBad = true;
+      });
+      return;
+    }
+    Navigator.of(context).pop('saved');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final screenH = MediaQuery.of(context).size.height;
+    final maxHeight = (screenH * 0.9).clamp(300.0, screenH).toDouble();
+    final autoMap = autoCounts(_nn);
+    final isManual = _manualMode;
+    final total = isManual ? _total : _nn;
+
+    final String quota;
+    final String sub;
+    if (!isManual) {
+      quota = _n < 2 ? '自动板子' : '$_nn / $_nn 人';
+      sub = _n < 2 ? '至少 2 人入座' : '自动板子 · 已配齐';
+    } else if (_n < 2) {
+      quota = '共 $total 张';
+      sub = '至少 2 人入座后才能开局（当前 $_n 人）';
+    } else {
+      quota = '$total / $_n 人';
+      sub = total < _n ? '还差 ${_n - total} 张' : (total > _n ? '多出 ${total - _n} 张' : '已配齐');
+    }
+    final progress = (!isManual && _n >= 2) ? 1.0 : (isManual && _n >= 2 ? (total / _n).clamp(0.0, 1.0).toDouble() : 0.0);
+
+    String summary;
+    Color summaryColor = AppColors.muted;
+    if (!isManual) {
+      if (_n < 2) {
+        summary = '至少 2 人入座后按人数自动匹配板子（当前预览 2 人：${boardText(autoMap)}）';
+      } else {
+        summary = '${_campText(autoMap)} · 共 $_nn 张';
+      }
+    } else if (_n < 2) {
+      summary = '至少 2 人入座后才能开局（当前 $_n 人）。当前配置：${boardText(_manual)}';
+    } else if (total != _n) {
+      summary = '角色总数 $total ≠ 玩家数 $_n';
+      summaryColor = AppColors.white;
+    } else {
+      final roles = manualToRoles(_manual, _n);
+      final chk = checkBoard(roles ?? const [], _n);
+      if (!chk.ok) {
+        summary = chk.reason;
+        summaryColor = AppColors.white;
+      } else {
+        summary = '${_campText(_manual)} · 共 $total 张';
+      }
+    }
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 2, 12, 4),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text('板子配置', style: TextStyle(color: AppColors.white, fontSize: 19, fontWeight: FontWeight.w700)),
+                    ),
+                    IconButton(
+                      onPressed: _saving ? null : () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close_rounded, color: AppColors.gray, size: 22),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 4, 22, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.end,
+                            spacing: 6,
+                            runSpacing: 2,
+                            children: [
+                              Text(quota, style: const TextStyle(color: AppColors.white, fontSize: 18, fontWeight: FontWeight.w800, fontFeatures: [FontFeature.tabularFigures()])),
+                              Text(sub, style: const TextStyle(color: AppColors.muted, fontSize: 12)),
+                            ],
+                          ),
+                        ),
+                        if (isManual && _n >= 2 && total < _n)
+                          _BoardPillButton(label: '用平民补齐（+${_n - total}）', onTap: _saving ? null : _fillVillager),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: SizedBox(
+                        height: 5,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Container(color: AppColors.surface2),
+                            FractionallySizedBox(
+                              widthFactor: progress,
+                              alignment: Alignment.centerLeft,
+                              child: Container(color: AppColors.white),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(summary, style: TextStyle(color: summaryColor, fontSize: 12, height: 1.45, fontWeight: summaryColor == AppColors.white ? FontWeight.w600 : FontWeight.w400)),
+                  ],
+                ),
+              ),
+              const Divider(height: 1, color: AppColors.line),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(22, 12, 22, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(color: AppColors.surface2, borderRadius: BorderRadius.circular(15)),
+                        child: Row(
+                          children: [
+                            _SegButton(
+                              label: '自动板子',
+                              active: !_manualMode,
+                              onTap: () => setState(() {
+                                _manualMode = false;
+                                _notice = '';
+                              }),
+                            ),
+                            _SegButton(
+                              label: '手动板子',
+                              active: _manualMode,
+                              onTap: () => setState(() {
+                                if (!_manualMode && _total == 0) {
+                                  _manual = Map<String, int>.from(autoCounts(_nn));
+                                }
+                                _manualMode = true;
+                                _notice = '';
+                              }),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (!_manualMode)
+                        ..._buildAuto(autoMap)
+                      else
+                        ..._buildManual(),
+                    ],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 8, 22, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_notice.isNotEmpty) ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                        decoration: BoxDecoration(color: AppColors.surface2, borderRadius: BorderRadius.circular(10), border: Border.all(color: AppColors.line)),
+                        child: Text(
+                          _notice,
+                          style: TextStyle(color: _noticeBad ? AppColors.white : AppColors.gray, fontSize: 12, height: 1.4, fontWeight: _noticeBad ? FontWeight.w600 : FontWeight.w400),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
+                    AppButton(label: '保存板子', loading: _saving, onTap: _saving ? null : _save),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildAuto(Map<String, int> autoMap) {
+    return [
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final k in kRoleOrder)
+            if ((autoMap[k] ?? 0) > 0) _BoardChip(label: kRoles[k]!.name, count: autoMap[k]!),
+        ],
+      ),
+      const SizedBox(height: 12),
+      Center(child: _BoardLinkButton(label: '转为手动微调', onTap: _saving ? null : _resetFromAuto)),
+    ];
+  }
+
+  List<Widget> _buildManual() {
+    final positive = kRoleOrder.where((k) => (_manual[k] ?? 0) > 0).toList();
+    final zero = kRoleOrder.where((k) => (_manual[k] ?? 0) <= 0).toList();
+    final visible = _showZero ? kRoleOrder : positive;
+    final children = <Widget>[];
+
+    if (visible.isEmpty) {
+      children.add(const Padding(
+        padding: EdgeInsets.symmetric(vertical: 14),
+        child: Center(
+          child: Text('还没有选择角色，点击下方「添加其他角色」开始配置。', style: TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5)),
+        ),
+      ));
+    } else {
+      var firstGroup = true;
+      for (final g in _kBoardGroups) {
+        final roles = g.roles.where(visible.contains).toList();
+        if (roles.isEmpty) continue;
+        children.add(Padding(
+          padding: EdgeInsets.only(top: firstGroup ? 0 : 14, bottom: 6),
+          child: Row(
+            children: [
+              Text(g.label, style: const TextStyle(color: AppColors.white, fontSize: 12, fontWeight: FontWeight.w600)),
+              const Spacer(),
+              Text('${roles.length} 个角色', style: const TextStyle(color: AppColors.muted, fontSize: 11)),
+            ],
+          ),
+        ));
+        firstGroup = false;
+        children.add(LayoutBuilder(
+          builder: (context, constraints) {
+            final w = (constraints.maxWidth - 10) / 2;
+            return Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                for (final k in roles) SizedBox(width: w, child: _buildRoleCard(k)),
+              ],
+            );
+          },
+        ));
+      }
+    }
+
+    children.add(const SizedBox(height: 12));
+    children.add(Center(
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 4,
+        alignment: WrapAlignment.center,
+        children: [
+          _BoardLinkButton(label: '恢复默认板子', onTap: _saving ? null : _resetFromAuto),
+          if (zero.isNotEmpty)
+            _BoardLinkButton(
+              label: _showZero ? '收起未选角色' : '添加其他角色（${zero.length}）',
+              onTap: _saving
+                  ? null
+                  : () => setState(() {
+                        _showZero = !_showZero;
+                        _notice = '';
+                      }),
+            ),
+        ],
+      ),
+    ));
+    return children;
+  }
+
+  Widget _buildRoleCard(String k) {
+    final role = kRoles[k]!;
+    final v = _manual[k] ?? 0;
+    final open = _openInfo.contains(k);
+    return Opacity(
+      opacity: v <= 0 ? 0.62 : 1,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+        decoration: BoxDecoration(
+          color: AppColors.surface2,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: v > 0 ? AppColors.dim : AppColors.line),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    role.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: AppColors.white, fontSize: 13, fontWeight: FontWeight.w600, height: 1.2),
+                  ),
+                ),
+                Semantics(
+                  button: true,
+                  label: '查看${role.name}说明',
+                  child: InkWell(
+                    onTap: () => setState(() {
+                      if (open) {
+                        _openInfo.remove(k);
+                      } else {
+                        _openInfo.add(k);
+                      }
+                    }),
+                    borderRadius: BorderRadius.circular(12),
+                    child: Padding(
+                      padding: const EdgeInsets.all(3),
+                      child: Icon(open ? Icons.info : Icons.info_outline_rounded, color: AppColors.muted, size: 15),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                _MiniStepButton(icon: Icons.remove_rounded, onTap: (v > 0 && !_saving) ? () => _step(k, -1) : null),
+                Text(
+                  '$v',
+                  style: const TextStyle(color: AppColors.white, fontSize: 14, fontWeight: FontWeight.w700, fontFeatures: [FontFeature.tabularFigures()]),
+                ),
+                _MiniStepButton(icon: Icons.add_rounded, onTap: _saving ? null : () => _step(k, 1)),
+              ],
+            ),
+            if (open) ...[
+              const SizedBox(height: 6),
+              Text(role.brief, style: const TextStyle(color: AppColors.muted, fontSize: 10.5, height: 1.45)),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniStepButton extends StatelessWidget {
+  const _MiniStepButton({required this.icon, this.onTap});
+  final IconData icon;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.surface3,
+      shape: const CircleBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          width: 26,
+          height: 26,
+          child: Icon(icon, size: 15, color: onTap == null ? AppColors.dim : AppColors.white),
+        ),
+      ),
+    );
+  }
+}
+
+class _BoardPillButton extends StatelessWidget {
+  const _BoardPillButton({required this.label, this.onTap});
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: onTap == null ? AppColors.surface3 : AppColors.white,
+      shape: const StadiumBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Text(label, style: TextStyle(color: onTap == null ? AppColors.dim : AppColors.black, fontSize: 12, fontWeight: FontWeight.w700)),
+        ),
+      ),
+    );
+  }
+}
+
+class _BoardLinkButton extends StatelessWidget {
+  const _BoardLinkButton({required this.label, this.onTap});
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Text(label, style: const TextStyle(color: AppColors.gray, fontSize: 12, fontWeight: FontWeight.w600)),
         ),
       ),
     );
