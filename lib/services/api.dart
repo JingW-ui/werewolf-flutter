@@ -33,8 +33,10 @@ class WwApi {
     }
   }
 
-  Future<Map<String, dynamic>> create(String hostName) {
-    return _post('/api/create', {'hostName': hostName});
+  Future<Map<String, dynamic>> create(String hostName, {String room = ''}) {
+    final body = <String, dynamic>{'hostName': hostName};
+    if (room.isNotEmpty) body['room'] = room;
+    return _post('/api/create', body);
   }
 
   Future<Map<String, dynamic>> join(String room, String name, {String token = ''}) {
@@ -87,6 +89,9 @@ String errorText(Map<String, dynamic>? j, {Map<String, String> extra = const {}}
     'bad_max_players': '人数上限不合法',
     'max_players_too_small': '存在超出新上限的玩家',
     'bad_winner': '胜负参数不对',
+    'bad_room_code': '房间号需为 4 位数字（首位不能为 0）',
+    'room_exists': '这个房间号正在使用，换一个试试',
+    'create_failed': '暂时没有可用房间号，请稍后再试',
     'name_taken': '昵称已被占用',
     'network': '网络不通，请检查网络',
     'timeout': '请求超时',

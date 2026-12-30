@@ -36,6 +36,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   final WwApi _api = const WwApi();
   final AudioService _audio = AudioService();
   final TextEditingController _hostNameController = TextEditingController(text: '上帝');
+  final TextEditingController _roomCodeController = TextEditingController();
+  final FocusNode _roomCodeFocus = FocusNode();
 
   String _roomId = '';
   String _godToken = '';
@@ -97,6 +99,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     _syncTimer?.cancel();
     _narrToken++;
     _hostNameController.dispose();
+    _roomCodeController.dispose();
+    _roomCodeFocus.dispose();
     unawaited(_audio.dispose());
     unawaited(_updateWake(false));
     super.dispose();
@@ -177,11 +181,16 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   Future<void> _doCreate() async {
     if (_creating || _restoring) return;
     final name = _hostNameController.text.trim().isEmpty ? '上帝' : _hostNameController.text.trim();
+    final code = _roomCodeController.text.trim();
+    if (code.isNotEmpty && !RegExp(r'^[1-9][0-9]{3}$').hasMatch(code)) {
+      _setState(() => _createError = '房间号需为 4 位数字（首位不能为 0）');
+      return;
+    }
     _setState(() {
       _creating = true;
       _createError = '';
     });
-    final j = await _api.create(name);
+    final j = await _api.create(name, room: code);
     if (!mounted || _disposed) return;
     if (j['ok'] == true && j['roomId'] != null && j['godToken'] != null) {
       _audio.unlock();
@@ -241,6 +250,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
       _netText = '';
       _polling = false;
       _allowLeave = false;
+      _createError = '';
+      _roomCodeController.clear();
     });
   }
 
@@ -866,17 +877,21 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     await _resetRoomNow();
   }
 
-  /// 重开房间：旧房间作废（清掉旧身份），创建一个全新房间并回到大厅展示二维码，玩家重新扫码入座
+  /// 新开房间：可自定义 4 位房间号（留空随机吉祥号）；创建成功后再重置旧房间，避免占号失败把旧局清掉
   Future<void> _doReopen() async {
     final old = _room;
     if (old == null || _reopening) return;
-    final ok = await showAppConfirm(
-      context,
-      title: '重开房间？',
-      message: '将创建新房间并生成新二维码，当前房间作废，玩家需要重新扫码入座。',
-      confirmText: '重开',
+    final room = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _ReopenRoomSheet(currentRoomId: _roomId),
     );
-    if (!ok || !mounted) return;
+    if (room == null || !mounted) return;
+    if (room.isNotEmpty && room == _roomId) {
+      showAppToast(context, '新房间号不能和当前房间号相同；想沿用房间号请用「回到大厅」', ms: 3200);
+      return;
+    }
     _reopening = true;
     final oldRoomId = _roomId;
     final oldToken = _godToken;
@@ -891,12 +906,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     unawaited(_audio.stopSeq());
     unawaited(_audio.ambientStop());
     showAppToast(context, '正在重开房间…', ms: 4000);
-    // 旧房间先重置，避免旧玩家手机继续显示上一局身份；失败不阻塞新房间创建
-    try {
-      await _api.action(oldRoomId, oldToken, 'reset');
-    } catch (_) {}
-    if (!mounted || _disposed) return;
-    final j = await _api.create(name);
+    final j = await _api.create(name, room: room);
     _reopening = false;
     if (!mounted || _disposed) return;
     if (j['ok'] == true && j['roomId'] != null && j['godToken'] != null) {
@@ -914,6 +924,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
         _qrTouched = false;
       });
       await WwStorage.saveHost(HostSession(roomId: _roomId, godToken: _godToken));
+      // 新房间创建成功后再重置旧房间，避免占号失败时把旧局清掉
+      unawaited(_api.action(oldRoomId, oldToken, 'reset'));
       if (!mounted || _disposed) return;
       showAppToast(context, '已重开房间，请让玩家重新扫码入座', ms: 3200);
       _enterMain();
@@ -1630,10 +1642,30 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
                             controller: _hostNameController,
                             enabled: !_creating && !_restoring,
                             maxLength: 16,
-                            textInputAction: TextInputAction.go,
+                            textInputAction: TextInputAction.next,
                             style: const TextStyle(color: AppColors.white, fontSize: 16),
                             decoration: const InputDecoration(hintText: '上帝', counterText: ''),
+                            onSubmitted: (_) => _roomCodeFocus.requestFocus(),
+                          ),
+                          const SizedBox(height: 16),
+                          const Text('房间号（可选）', style: TextStyle(color: AppColors.gray, fontSize: 12, fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 8),
+                          TextField(
+                            controller: _roomCodeController,
+                            focusNode: _roomCodeFocus,
+                            enabled: !_creating && !_restoring,
+                            maxLength: 4,
+                            keyboardType: TextInputType.number,
+                            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                            textInputAction: TextInputAction.done,
+                            style: const TextStyle(color: AppColors.white, fontSize: 16),
+                            decoration: const InputDecoration(hintText: '留空随机吉祥号', counterText: ''),
                             onSubmitted: (_) => _doCreate(),
+                          ),
+                          const SizedBox(height: 6),
+                          const Text(
+                            '4 位数字，留空随机使用 2026、2027、6666、8888 等吉祥号',
+                            style: TextStyle(color: AppColors.muted, fontSize: 11, height: 1.5),
                           ),
                         ],
                       ),
@@ -2987,6 +3019,94 @@ class _SegButton extends StatelessWidget {
                 style: TextStyle(color: active ? AppColors.black : AppColors.gray, fontSize: 14, fontWeight: FontWeight.w700),
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ReopenRoomSheet extends StatefulWidget {
+  const _ReopenRoomSheet({required this.currentRoomId});
+
+  final String currentRoomId;
+
+  @override
+  State<_ReopenRoomSheet> createState() => _ReopenRoomSheetState();
+}
+
+class _ReopenRoomSheetState extends State<_ReopenRoomSheet> {
+  final TextEditingController _code = TextEditingController();
+  String _error = '';
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final code = _code.text.trim();
+    if (code.isNotEmpty && !RegExp(r'^[1-9][0-9]{3}$').hasMatch(code)) {
+      setState(() => _error = '房间号需为 4 位数字（首位不能为 0）');
+      return;
+    }
+    if (code.isNotEmpty && code == widget.currentRoomId) {
+      setState(() => _error = '新房间号不能和当前房间号相同；想沿用房间号请用「回到大厅」');
+      return;
+    }
+    Navigator.of(context).pop(code);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    return Padding(
+      padding: EdgeInsets.only(bottom: bottomInset),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(22, 4, 22, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('新开房间', style: TextStyle(color: AppColors.white, fontSize: 19, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              const Text(
+                '当前房间作废，将生成新的房间号与二维码，玩家需要重新扫码入座。',
+                style: TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5),
+              ),
+              const SizedBox(height: 18),
+              const Text('新房间号（可选）', style: TextStyle(color: AppColors.gray, fontSize: 12, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _code,
+                maxLength: 4,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                textInputAction: TextInputAction.done,
+                style: const TextStyle(color: AppColors.white, fontSize: 16),
+                decoration: const InputDecoration(hintText: '留空随机吉祥号', counterText: ''),
+                onSubmitted: (_) => _submit(),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                '4 位数字，留空随机使用 2026、2027、6666、8888 等吉祥号；想沿用当前房间号请用「回到大厅」。',
+                style: TextStyle(color: AppColors.muted, fontSize: 11, height: 1.5),
+              ),
+              if (_error.isNotEmpty) ...[const SizedBox(height: 10), ErrorBanner(_error)],
+              const SizedBox(height: 18),
+              AppButton(label: '新开房间', onTap: _submit),
+              const SizedBox(height: 8),
+              AppButton(
+                label: '取消',
+                kind: AppButtonKind.ghost,
+                height: 44,
+                fontSize: 14,
+                onTap: () => Navigator.of(context).pop(),
+              ),
+            ],
           ),
         ),
       ),
