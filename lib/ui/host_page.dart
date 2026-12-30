@@ -23,6 +23,8 @@ class HostPage extends StatefulWidget {
   State<HostPage> createState() => _HostPageState();
 }
 
+const int kMinimalThreshold = 8;
+
 class _CurrentBoard {
   const _CurrentBoard({required this.valid, this.reason = '', this.roles = const [], this.counts = const {}, this.source = ''});
   final bool valid;
@@ -32,12 +34,17 @@ class _CurrentBoard {
   final String source;
 }
 
-class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
+class _HostPageState extends State<HostPage> with WidgetsBindingObserver, TickerProviderStateMixin {
   final WwApi _api = const WwApi();
   final AudioService _audio = AudioService();
   final TextEditingController _hostNameController = TextEditingController(text: '上帝');
   final TextEditingController _roomCodeController = TextEditingController();
   final FocusNode _roomCodeFocus = FocusNode();
+
+  late final AnimationController _shuffleController;
+  bool _shuffling = false;
+  bool _shuffleJustFinished = false;
+  int? _lastPlayerCount;
 
   String _roomId = '';
   String _godToken = '';
@@ -82,6 +89,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _shuffleController = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
     _loadAutoNarrate();
     _restoreSavedHost();
   }
@@ -101,6 +109,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     _hostNameController.dispose();
     _roomCodeController.dispose();
     _roomCodeFocus.dispose();
+    _shuffleController.dispose();
     unawaited(_audio.dispose());
     unawaited(_updateWake(false));
     super.dispose();
@@ -174,6 +183,64 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     final raw = j['room'];
     if (raw is Map) _room = GodRoom.fromJson(Map<String, dynamic>.from(raw));
     if (j['version'] is num) _version = asInt(j['version']);
+    _checkMinimalByCount();
+  }
+
+  /// 人数跨过 8 人阈值时自动切换精简模式：< 8 精简，>= 8 完整记牌。
+  /// 同一区间内人数变化不覆盖上帝手动开关。
+  void _checkMinimalByCount() {
+    final r = _room;
+    if (r == null) return;
+    final n = _playerCount;
+    final prev = _lastPlayerCount;
+    if (prev == null) {
+      _lastPlayerCount = n;
+      return;
+    }
+    if (prev == n) return;
+    _lastPlayerCount = n;
+    if ((prev < kMinimalThreshold) == (n < kMinimalThreshold)) return;
+    final want = n < kMinimalThreshold;
+    final cur = r.settings.minimal ?? (prev < kMinimalThreshold);
+    if (cur == want) return;
+    r.settings.minimal = want;
+    final roomId = _roomId;
+    final token = _godToken;
+    scheduleMicrotask(() async {
+      if (!mounted || _disposed || roomId != _roomId) return;
+      final j = await _api.action(roomId, token, 'updateSettings', {'settings': {'minimal': want}});
+      if (!mounted || _disposed || roomId != _roomId) return;
+      if (j['ok'] == true && j['room'] is Map) {
+        _setState(() => _applyRoom(j));
+      }
+    });
+  }
+
+  bool _isMinimal([GodRoom? room]) {
+    final r = room ?? _room;
+    if (r == null) return false;
+    return r.settings.minimal ?? (_playerCount < kMinimalThreshold);
+  }
+
+  void _applySavedFlow(GameState g, GodRoom? r) {
+    final f = r?.settings.flow;
+    if (f == null) return;
+    final order = f['order'];
+    if (order == 'guard_first' || order == 'wolf_first') g.rules.order = order as String;
+    if (f['witchSelfSave'] is bool) g.rules.witchSelfSave = f['witchSelfSave'] as bool;
+    if (f['sameGuardSaveDies'] is bool) g.rules.sameGuardSaveDies = f['sameGuardSaveDies'] as bool;
+  }
+
+  GameState _initialGameFor(GodRoom? r, Map<String, int> counts) {
+    final g = GameState.initial(counts);
+    _applySavedFlow(g, r);
+    return g;
+  }
+
+  List<CueStep> _minimalSteps(GodRoom r) {
+    final counts = r.board?.counts ?? const <String, int>{};
+    final g = _initialGameFor(r, counts);
+    return buildFlowSteps(counts, g, _flowPlayers()).where((s) => s.action != 'knight').toList();
   }
 
   // ---------------- 建房 / 房间生命周期 ----------------
@@ -200,6 +267,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
         _creating = false;
         _room = j['room'] is Map ? GodRoom.fromJson(Map<String, dynamic>.from(j['room'])) : null;
         _version = j['version'] is num ? asInt(j['version']) : null;
+        _lastPlayerCount = _room?.players.length ?? 0;
+        _shuffleJustFinished = false;
       });
       await WwStorage.saveHost(HostSession(roomId: _roomId, godToken: _godToken));
       _enterMain();
@@ -240,6 +309,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     await WwStorage.clearHost();
     await _audio.stopSeq();
     await _audio.ambientStop();
+    _shuffleController.stop();
     _setState(() {
       _roomId = '';
       _godToken = '';
@@ -251,6 +321,9 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
       _polling = false;
       _allowLeave = false;
       _createError = '';
+      _lastPlayerCount = null;
+      _shuffling = false;
+      _shuffleJustFinished = false;
       _roomCodeController.clear();
     });
   }
@@ -407,7 +480,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     final counts = r?.board?.counts ?? const <String, int>{};
     if (r == null) return GameState.initial(counts);
     if (force || r.game == null) {
-      final g = GameState.initial(counts);
+      final g = _initialGameFor(r, counts);
       if (r.round > 1) g.resetNight(r.round);
       r.game = g;
       return g;
@@ -419,6 +492,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   void _ensureGameFresh() {
     final r = _room;
     if (r == null || r.status != 'playing' || r.game != null) return;
+    if (_isMinimal(r)) return;
     _ensureGame();
     if (_gameFreshScheduled) return;
     _gameFreshScheduled = true;
@@ -431,9 +505,10 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
 
   ({List<CueStep> steps, int idx}) _currentPos() {
     final r = _room;
-    final g = _ensureGame();
     final counts = r?.board?.counts ?? const <String, int>{};
-    final steps = buildFlowSteps(counts, g, _flowPlayers());
+    final steps = (r != null && _isMinimal(r))
+        ? _minimalSteps(r)
+        : buildFlowSteps(counts, _ensureGame(), _flowPlayers());
     final line = (r?.line ?? '').trim();
     var idx = 0;
     for (var i = 0; i < steps.length; i++) {
@@ -455,21 +530,26 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   }
 
   /// 统一流程同步：phase/round/line + 完整 game + 可选出局座位，一步原子提交。
+  /// 精简模式下不创建/同步 game，也不记录出局，只同步提词行。
   void _queueFlowSync({List<int>? deaths}) {
     final r = _room;
     if (r == null || r.status != 'playing') return;
-    final g = _ensureGame();
+    final minimal = _isMinimal(r);
+    final g = minimal ? null : _ensureGame();
     final pos = _currentPos();
     final st = pos.steps[pos.idx];
     final my = ++_stepSeq;
     _pending = my;
-    _syncPayload = <String, dynamic>{
+    final payload = <String, dynamic>{
       'phase': st.phase,
       'round': r.round < 1 ? 1 : r.round,
       'line': st.text,
-      'game': g.toJson(),
-      if (deaths != null && deaths.isNotEmpty) 'deaths': deaths,
     };
+    if (!minimal && g != null) {
+      payload['game'] = g.toJson();
+      if (deaths != null && deaths.isNotEmpty) payload['deaths'] = deaths;
+    }
+    _syncPayload = payload;
     _syncAttempt = 0;
     _syncTimer?.cancel();
     _syncTimer = null;
@@ -554,6 +634,24 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   void _enterStep(CueStep step, int round) {
     final r = _room;
     if (r == null) return;
+    if (_isMinimal(r)) {
+      _cancelNarration();
+      _audio.unlock();
+      _setState(() {
+        r.phase = step.phase;
+        r.line = step.text;
+        r.round = round;
+        _poisonMode = false;
+      });
+      if (step.key == 'night_close') {
+        unawaited(_audio.ambientStart('night_ambience', kNightVol));
+      } else if (step.key == 'day_break') {
+        unawaited(_audio.ambientStart('day_ambient', kDayVol));
+      }
+      _queueFlowSync();
+      _scheduleAutoNarrate(step);
+      return;
+    }
     final g = _ensureGame();
     List<int>? deaths;
     // 进入「天亮了」时自动结算本夜；结算幂等，重复进入不会重复扣药/出局
@@ -592,12 +690,11 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   }
 
   /// 天亮步骤的连读序列：天亮了 → 平安夜 / 昨晚死亡播报 + 座位号
-  List<AudioItem> _stepNarrationItems(CueStep st, GameState g) {
+  List<AudioItem> _stepNarrationItems(CueStep st, GameState g, {bool minimal = false}) {
     if (st.key == 'day_break') {
-      final items = <AudioItem>[
-        const AudioItem.narr('day_break'),
-        const AudioItem.wait(320),
-      ];
+      final items = <AudioItem>[const AudioItem.narr('day_break')];
+      if (minimal) return items;
+      items.add(const AudioItem.wait(320));
       final deaths = g.dawn.deaths;
       if (deaths.isEmpty) {
         items.add(const AudioItem.narr('peaceful_night'));
@@ -614,8 +711,10 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   }
 
   Future<void> _startStepNarration(CueStep st) async {
-    final g = _ensureGame();
-    final items = _stepNarrationItems(st, g);
+    final r = _room;
+    final minimal = r != null && _isMinimal(r);
+    final g = minimal ? _initialGameFor(r, r.board?.counts ?? const <String, int>{}) : _ensureGame();
+    final items = _stepNarrationItems(st, g, minimal: minimal);
     if (items.isEmpty) return;
     _audio.unlock();
     if (_audio.currentAmbient.isEmpty) {
@@ -653,10 +752,23 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   void _goStep(int dir) {
     final r = _room;
     if (r == null || r.status != 'playing') return;
-    final g = _ensureGame();
     final pos = _currentPos();
     final round = r.round < 1 ? 1 : r.round;
     final cur = pos.steps[pos.idx];
+    if (_isMinimal(r)) {
+      _vibrate();
+      if (dir > 0) {
+        if (pos.idx + 1 < pos.steps.length) {
+          _enterStep(pos.steps[pos.idx + 1], round);
+        } else {
+          _enterStep(pos.steps[0], round + 1);
+        }
+      } else if (dir < 0 && pos.idx > 0) {
+        _enterStep(pos.steps[pos.idx - 1], round);
+      }
+      return;
+    }
+    final g = _ensureGame();
     if (dir > 0) {
       if (!flowStepResolved(g, cur, _flowPlayers())) {
         showAppToast(context, '请先选择目标，或点击空过');
@@ -734,6 +846,10 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   }
 
   Future<void> _doStart() async {
+    if (_shuffling) {
+      showAppToast(context, '正在洗牌，稍候再发牌');
+      return;
+    }
     final n = _playerCount;
     final b = _currentBoard();
     if (!b.valid || b.roles.isEmpty) {
@@ -758,21 +874,32 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     _audio.unlock();
     final j = await _action('start', {'roles': chk.roles});
     if (j['ok'] == true && mounted) {
-      _ensureGame(force: true);
-      _setState(() {});
-      _queueFlowSync();
-      unawaited(_audio.ambientStart('night_ambience', kNightVol));
-      unawaited(_audio.seq([
-        const AudioItem.sfx('deal', vol: 0.85),
-        const AudioItem.wait(500),
-        const AudioItem.narr('game_start'),
-      ]).whenComplete(() {
-        if (!mounted || _disposed || !_autoNarrate || _room?.status != 'playing') return;
-        final pos = _currentPos();
-        _scheduleAutoNarrate(pos.steps[pos.idx]);
-      }));
+      _afterDeal();
       showAppToast(context, '已发牌');
     }
+  }
+
+  void _afterDeal() {
+    final r = _room;
+    final minimal = r != null && _isMinimal(r);
+    if (!minimal) {
+      _ensureGame(force: true);
+      _setState(() => _shuffleJustFinished = false);
+      _queueFlowSync();
+    } else {
+      // 精简模式不建立记牌 game，只保留发牌结果与提词行。
+      _setState(() => _shuffleJustFinished = false);
+    }
+    unawaited(_audio.ambientStart('night_ambience', kNightVol));
+    unawaited(_audio.seq([
+      const AudioItem.sfx('deal', vol: 0.85),
+      const AudioItem.wait(500),
+      const AudioItem.narr('game_start'),
+    ]).whenComplete(() {
+      if (!mounted || _disposed || !_autoNarrate || _room?.status != 'playing') return;
+      final pos = _currentPos();
+      _scheduleAutoNarrate(pos.steps[pos.idx]);
+    }));
   }
 
   Future<void> _dealAgain(List<String> roles, String toastText) async {
@@ -784,19 +911,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     await _audio.ambientStop();
     final j = await _action('start', {'roles': List<String>.from(roles)});
     if (j['ok'] == true && mounted) {
-      _ensureGame(force: true);
-      _setState(() {});
-      _queueFlowSync();
-      unawaited(_audio.ambientStart('night_ambience', kNightVol));
-      unawaited(_audio.seq([
-        const AudioItem.sfx('deal', vol: 0.85),
-        const AudioItem.wait(500),
-        const AudioItem.narr('game_start'),
-      ]).whenComplete(() {
-        if (!mounted || _disposed || !_autoNarrate || _room?.status != 'playing') return;
-        final pos = _currentPos();
-        _scheduleAutoNarrate(pos.steps[pos.idx]);
-      }));
+      _afterDeal();
       showAppToast(context, toastText);
     }
   }
@@ -843,14 +958,37 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
       await _promptBoardMismatch(roles.length);
       return;
     }
-    final ok = await showAppConfirm(
-      context,
-      title: '开始下一局？',
-      message: '保留当前 $_playerCount 人座位，沿用上一局板子重新发牌。',
-      confirmText: '开始下一局',
-    );
-    if (!ok || !mounted) return;
+    // 精简模式主打“只发牌+快速下一把”，不再二次确认；完整模式保留防误触确认。
+    if (!_isMinimal()) {
+      final ok = await showAppConfirm(
+        context,
+        title: '开始下一局？',
+        message: '保留当前 $_playerCount 人座位，沿用上一局板子重新发牌。',
+        confirmText: '开始下一局',
+      );
+      if (!ok || !mounted) return;
+    }
     await _dealAgain(roles, '下一局已开始');
+  }
+
+  Future<void> _playShuffle() async {
+    if (!mounted || _disposed || _room?.isLobby != true) return;
+    _shuffleController.stop();
+    _shuffleController.value = 0;
+    _setState(() {
+      _shuffling = true;
+      _shuffleJustFinished = false;
+    });
+    try {
+      await _shuffleController.forward().orCancel;
+    } catch (_) {
+      return;
+    }
+    if (!mounted || _disposed || _room?.isLobby != true) return;
+    _setState(() {
+      _shuffling = false;
+      _shuffleJustFinished = true;
+    });
   }
 
   Future<void> _resetRoomNow() async {
@@ -862,7 +1000,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     final j = await _action('reset');
     if (j['ok'] == true && mounted) {
       _setState(() => _narrating = false);
-      showAppToast(context, '已回到大厅');
+      unawaited(_playShuffle());
+      showAppToast(context, '已回到大厅，正在洗牌');
     }
   }
 
@@ -895,6 +1034,13 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     _reopening = true;
     final oldRoomId = _roomId;
     final oldToken = _godToken;
+    // 新房间沿用上次板子规格与流程规则（精简模式按新房间人数重新自动判断）
+    final inheritSettings = <String, dynamic>{
+      'auto': old.settings.manual == null,
+      'manual': old.settings.manual == null ? null : Map<String, int>.from(old.settings.manual!),
+    };
+    final oldFlow = old.game?.rules.toJson() ?? old.settings.flow;
+    if (oldFlow != null) inheritSettings['flow'] = Map<String, dynamic>.from(oldFlow);
     final name = old.hostName.trim().isNotEmpty
         ? old.hostName.trim()
         : (_hostNameController.text.trim().isEmpty ? '上帝' : _hostNameController.text.trim());
@@ -911,17 +1057,32 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     if (!mounted || _disposed) return;
     if (j['ok'] == true && j['roomId'] != null && j['godToken'] != null) {
       _audio.unlock();
-      _roomId = asStr(j['roomId']).toUpperCase();
-      _godToken = asStr(j['godToken']);
+      final newRoomId = asStr(j['roomId']).toUpperCase();
+      final newToken = asStr(j['godToken']);
+      GodRoom? newRoom = j['room'] is Map ? GodRoom.fromJson(Map<String, dynamic>.from(j['room'])) : null;
+      var newVersion = j['version'] is num ? asInt(j['version']) : null;
+      if (newRoom != null) {
+        final u = await _api.action(newRoomId, newToken, 'updateSettings', {'settings': inheritSettings});
+        if (!mounted || _disposed) return;
+        if (u['ok'] == true && u['room'] is Map) {
+          newRoom = GodRoom.fromJson(Map<String, dynamic>.from(u['room']));
+          if (u['version'] is num) newVersion = asInt(u['version']);
+        }
+      }
+      _roomId = newRoomId;
+      _godToken = newToken;
       _setState(() {
-        _room = j['room'] is Map ? GodRoom.fromJson(Map<String, dynamic>.from(j['room'])) : null;
-        _version = j['version'] is num ? asInt(j['version']) : null;
+        _room = newRoom;
+        _version = newVersion;
         _poisonMode = false;
         _failCount = 0;
         _netText = '';
         _polling = false;
         _qrCollapsed = false;
         _qrTouched = false;
+        _lastPlayerCount = newRoom?.players.length ?? 0;
+        _shuffling = false;
+        _shuffleJustFinished = false;
       });
       await WwStorage.saveHost(HostSession(roomId: _roomId, godToken: _godToken));
       // 新房间创建成功后再重置旧房间，避免占号失败时把旧局清掉
@@ -1016,8 +1177,10 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
             ..order = rules.order
             ..witchSelfSave = rules.witchSelfSave
             ..sameGuardSaveDies = rules.sameGuardSaveDies;
+          _room?.settings.flow = rules.toJson();
           _setState(() {});
           _queueFlowSync();
+          unawaited(_persistFlowRules(rules.toJson()));
         },
       ),
     );
@@ -1028,6 +1191,18 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     change(g);
     _setState(() {});
     _queueFlowSync(deaths: deaths);
+  }
+
+  /// 把流程规则写进 room.settings.flow，回到大厅 / 重新发牌 / 新开房间后继续生效。
+  Future<void> _persistFlowRules(Map<String, dynamic> flow) async {
+    if (_roomId.isEmpty || _godToken.isEmpty) return;
+    final roomId = _roomId;
+    final j = await _api.action(roomId, _godToken, 'updateSettings', {'settings': {'flow': flow}});
+    if (!mounted || _disposed || roomId != _roomId) return;
+    if (j['ok'] == true) {
+      if (j['version'] is num) _version = asInt(j['version']);
+      _room?.settings.flow = Map<String, dynamic>.from(flow);
+    }
   }
 
   void _doKnightDuel(int seat) {
@@ -1323,6 +1498,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   Future<void> _openMore() async {
     final r = _room;
     if (r == null) return;
+    final minimal = _isMinimal(r);
     Widget divider() => Container(
           height: 1,
           margin: const EdgeInsets.symmetric(horizontal: 22, vertical: 6),
@@ -1342,17 +1518,24 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
                 padding: EdgeInsets.fromLTRB(22, 0, 22, 8),
                 child: Align(alignment: Alignment.centerLeft, child: Text('更多', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700))),
               ),
-              _SheetMenuItem(label: '流程设置', onTap: () => Navigator.pop(ctx, 'flow')),
-              _SheetMenuItem(label: '历史节点', onTap: () => Navigator.pop(ctx, 'history')),
+              if (!minimal) ...[
+                _SheetMenuItem(label: '流程设置', onTap: () => Navigator.pop(ctx, 'flow')),
+                _SheetMenuItem(label: '历史节点', onTap: () => Navigator.pop(ctx, 'history')),
+              ],
               _SheetMenuItem(label: '自动播报：${_autoNarrate ? '开' : '关'}', onTap: () => Navigator.pop(ctx, 'autonarr')),
-              _SheetMenuItem(label: '播放狼嚎', onTap: () => Navigator.pop(ctx, 'howl')),
-              _SheetMenuItem(label: '全场身份', onTap: () => Navigator.pop(ctx, 'seats')),
-              _SheetMenuItem(label: '全部卡牌', onTap: () => Navigator.pop(ctx, 'gallery')),
-              divider(),
-              _SheetMenuItem(label: '重新发牌', onTap: () => Navigator.pop(ctx, 'restart')),
-              _SheetMenuItem(label: '狼人胜利', onTap: () => Navigator.pop(ctx, 'finish_wolf')),
-              _SheetMenuItem(label: '好人胜利', onTap: () => Navigator.pop(ctx, 'finish_good')),
-              divider(),
+              if (!minimal) ...[
+                _SheetMenuItem(label: '播放狼嚎', onTap: () => Navigator.pop(ctx, 'howl')),
+                _SheetMenuItem(label: '全场身份', onTap: () => Navigator.pop(ctx, 'seats')),
+                _SheetMenuItem(label: '全部卡牌', onTap: () => Navigator.pop(ctx, 'gallery')),
+                divider(),
+                _SheetMenuItem(label: '重新发牌', onTap: () => Navigator.pop(ctx, 'restart')),
+                _SheetMenuItem(label: '狼人胜利', onTap: () => Navigator.pop(ctx, 'finish_wolf')),
+                _SheetMenuItem(label: '好人胜利', onTap: () => Navigator.pop(ctx, 'finish_good')),
+                divider(),
+              ] else ...[
+                _SheetMenuItem(label: '下一把（相同板子）', onTap: () => Navigator.pop(ctx, 'next')),
+                divider(),
+              ],
               _SheetMenuItem(label: '重开房间（重新扫码）', muted: true, onTap: () => Navigator.pop(ctx, 'reopen')),
               _SheetMenuItem(label: '回到大厅', muted: true, onTap: () => Navigator.pop(ctx, 'reset')),
             ],
@@ -1376,6 +1559,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
         _openGallery();
       case 'restart':
         await _doRestart();
+      case 'next':
+        await _doNextGame();
       case 'finish_wolf':
         await _doFinish('wolf');
       case 'finish_good':
@@ -1739,9 +1924,13 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
   Widget _buildLobby(GodRoom r) {
     final b = _currentBoard();
     final n = _playerCount;
-    final reason = n < kMinPlayers ? '至少 2 人入座' : (b.valid ? '' : b.reason);
+    final minimal = _isMinimal(r);
+    final reason = _shuffling
+        ? '正在洗牌，完成后即可发牌'
+        : (n < kMinPlayers ? '至少 2 人入座' : (b.valid ? '' : b.reason));
     final players = List<PlayerRec>.from(r.players)..sort((a, b) => a.seat.compareTo(b.seat));
     final qrCollapsed = _qrCollapsed || (n >= 10 && !_qrTouched);
+    final canStart = reason.isEmpty && !_shuffling;
 
     return Column(
       children: [
@@ -1771,17 +1960,28 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Text('扫码入座', style: TextStyle(color: AppColors.muted, fontSize: 13, letterSpacing: 3)),
-                            const SizedBox(width: 4),
-                            TextAction(qrCollapsed ? '展开二维码' : '收起二维码', onTap: () {
-                              setState(() {
-                                _qrTouched = true;
-                                _qrCollapsed = !qrCollapsed;
-                              });
-                            }),
+                            Text(_shuffling ? '正在洗牌' : '扫码入座', style: const TextStyle(color: AppColors.muted, fontSize: 13, letterSpacing: 3)),
+                            if (!_shuffling) ...[
+                              const SizedBox(width: 4),
+                              TextAction(qrCollapsed ? '展开二维码' : '收起二维码', onTap: () {
+                                setState(() {
+                                  _qrTouched = true;
+                                  _qrCollapsed = !qrCollapsed;
+                                });
+                              }),
+                            ],
                           ],
                         ),
-                        if (!qrCollapsed) ...[
+                        if (_shuffling) ...[
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: qrSize * 1.35,
+                            height: qrSize * 1.2,
+                            child: _ShuffleDeck(animation: _shuffleController),
+                          ),
+                          const SizedBox(height: 8),
+                          const Text('牌堆洗牌中…', style: TextStyle(color: AppColors.gray, fontSize: 13, fontWeight: FontWeight.w600)),
+                        ] else if (!qrCollapsed) ...[
                           const SizedBox(height: 10),
                           Container(
                             padding: const EdgeInsets.all(10),
@@ -1902,6 +2102,20 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
                             textAlign: TextAlign.center,
                             style: const TextStyle(color: AppColors.muted, fontSize: 13, height: 1.5),
                           ),
+                          const SizedBox(height: 4),
+                          Text(
+                            minimal ? '精简模式 · 只发牌与夜晚提词，不记牌' : '完整模式 · 自动记牌与结算',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: AppColors.dim, fontSize: 11, height: 1.45),
+                          ),
+                        ],
+                        if (_shuffleJustFinished && !_shuffling) ...[
+                          const SizedBox(height: 10),
+                          const Text(
+                            '牌堆已洗好，点击「开始发牌」',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: AppColors.gray, fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
                         ],
                       ],
                     ),
@@ -1922,7 +2136,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
                   Text(reason, style: const TextStyle(color: AppColors.muted, fontSize: 13)),
                   const SizedBox(height: 10),
                 ],
-                AppButton(label: '开始游戏', onTap: reason.isEmpty ? _doStart : null),
+                AppButton(label: _shuffling ? '洗牌中…' : '开始发牌', onTap: canStart ? _doStart : null),
               ],
             ),
           ),
@@ -1961,17 +2175,20 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
     final finished = r.isFinished;
     if (finished) return _buildFinished(r);
 
-    final g = _ensureGame();
+    final minimal = _isMinimal(r);
+    final g = minimal
+        ? _initialGameFor(r, r.board?.counts ?? const <String, int>{})
+        : _ensureGame();
     final pos = _currentPos();
     final st = pos.steps[pos.idx];
     final round = r.round < 1 ? 1 : r.round;
     final night = st.phase == 'night';
     final meta = '${night ? '第 $round 夜' : '第 $round 天'} · ${pos.idx + 1} / ${pos.steps.length}';
-    final roleMeta = _roleSeatsText(st, g, r.players);
+    final roleMeta = minimal ? '' : _roleSeatsText(st, g, r.players);
     const flowLine = '流程设置';
-    final canPrev = pos.idx > 0 && st.key != 'day_break' && st.key != 'dawn_report';
-    final canNext = flowStepResolved(g, st, _flowPlayers());
-    final showPanel = _panelVisible(st);
+    final canPrev = !minimal && pos.idx > 0 && st.key != 'day_break' && st.key != 'dawn_report';
+    final canNext = minimal ? true : flowStepResolved(g, st, _flowPlayers());
+    final showPanel = !minimal && _panelVisible(st);
     final cueSize = showPanel
         ? (st.text.length <= 6 ? 34.0 : (st.text.length <= 9 ? 30.0 : 26.0))
         : (st.text.length <= 6 ? 52.0 : (st.text.length <= 9 ? 44.0 : 38.0));
@@ -1985,6 +2202,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
             children: [
               NetBadge(text: _netText),
               if (_netText.isNotEmpty) const SizedBox(width: 6),
+              if (minimal) TextAction('下一把', onTap: _doNextGame),
               TextAction('更多', onTap: _openMore),
             ],
           ),
@@ -1995,27 +2213,45 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
             child: Column(
               children: [
                 const SizedBox(height: 8),
-                Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () => _openProgress(),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            meta,
-                            style: const TextStyle(color: AppColors.muted, fontSize: 13, fontWeight: FontWeight.w600, letterSpacing: 2),
-                          ),
-                          const SizedBox(width: 2),
-                          const Icon(Icons.expand_more_rounded, color: AppColors.muted, size: 16),
-                        ],
+                if (minimal)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    child: Text(
+                      meta,
+                      style: const TextStyle(color: AppColors.muted, fontSize: 13, fontWeight: FontWeight.w600, letterSpacing: 2),
+                    ),
+                  )
+                else
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => _openProgress(),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              meta,
+                              style: const TextStyle(color: AppColors.muted, fontSize: 13, fontWeight: FontWeight.w600, letterSpacing: 2),
+                            ),
+                            const SizedBox(width: 2),
+                            const Icon(Icons.expand_more_rounded, color: AppColors.muted, size: 16),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
+                if (minimal)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 2, bottom: 2),
+                    child: Text(
+                      '精简模式 · 只发牌与提词，不记牌',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppColors.dim, fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 0.4),
+                    ),
+                  ),
                 if (roleMeta.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 2, bottom: 2),
@@ -2025,21 +2261,22 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
                       style: const TextStyle(color: AppColors.gray, fontSize: 13, fontWeight: FontWeight.w600, letterSpacing: 0.5),
                     ),
                   ),
-                Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: _openFlowSettings,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      child: Text(
-                        flowLine,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: AppColors.gray, fontSize: 11, height: 1.35),
+                if (!minimal)
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: _openFlowSettings,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        child: Text(
+                          flowLine,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: AppColors.gray, fontSize: 11, height: 1.35),
+                        ),
                       ),
                     ),
                   ),
-                ),
                 Expanded(
                   child: showPanel
                       ? SingleChildScrollView(
@@ -2950,7 +3187,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
                     const SizedBox(width: 10),
                     Expanded(
                       child: AppButton(
-                        label: '重置房间',
+                        label: '回到大厅',
                         kind: AppButtonKind.ghost,
                         onTap: _doReset,
                       ),
@@ -2962,6 +3199,68 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _ShuffleDeck extends StatelessWidget {
+  const _ShuffleDeck({required this.animation});
+
+  final Animation<double> animation;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, _) {
+        final t = animation.value.clamp(0.0, 1.0);
+        final env = math.sin(math.pi * t);
+        return LayoutBuilder(builder: (context, constraints) {
+          final w = constraints.maxWidth;
+          final cardW = (w * 0.30).clamp(34.0, 54.0).toDouble();
+          final cardH = cardW * 1.46;
+          return Stack(
+            alignment: Alignment.center,
+            children: [
+              for (var i = 0; i < 5; i++)
+                Builder(builder: (_) {
+                  final phase = i - 2;
+                  final dx = phase * cardW * 0.34 * (0.35 + 0.65 * env) +
+                      math.sin(t * math.pi * 4.2 + i * 1.35) * cardW * 0.62 * env;
+                  final dy = (i.isEven ? -1.0 : 1.0) * cardH * 0.20 * env * math.sin(t * math.pi * 2.4 + i * 0.9);
+                  final rot = math.sin(t * math.pi * 3.2 + i * 1.15) * 0.38 * env + phase * 0.045;
+                  return Transform.translate(
+                    offset: Offset(dx, dy),
+                    child: Transform.rotate(
+                      angle: rot,
+                      child: Container(
+                        width: cardW,
+                        height: cardH,
+                        decoration: BoxDecoration(
+                          color: AppColors.surface2,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0x88B3B3B3), width: 1.2),
+                          boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 10, offset: Offset(0, 4))],
+                        ),
+                        child: Center(
+                          child: Text(
+                            '?',
+                            style: TextStyle(
+                              color: AppColors.gray,
+                              fontSize: cardW * 0.42,
+                              fontWeight: FontWeight.w800,
+                              height: 1,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+            ],
+          );
+        });
+      },
     );
   }
 }
@@ -3137,6 +3436,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
   late Map<String, int> _manual;
   late int _maxPlayers;
   late bool _locked;
+  late bool _minimal;
   bool _saving = false;
   String _error = '';
 
@@ -3157,6 +3457,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     }
     _maxPlayers = r.maxPlayers.clamp(kMinPlayers, kMaxPlayers);
     _locked = r.locked;
+    _minimal = r.settings.minimal ?? (widget.playerCount < kMinimalThreshold);
   }
 
   @override
@@ -3217,6 +3518,7 @@ class _SettingsSheetState extends State<_SettingsSheet> {
     final payload = <String, dynamic>{
       'auto': !_manualMode,
       'manual': manualPayload,
+      'minimal': _minimal,
       'hostName': hostName,
       'maxPlayers': _maxPlayers,
       'locked': _locked,
@@ -3298,6 +3600,24 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                               ),
                             ),
                             Switch(value: _locked, onChanged: (v) => setState(() => _locked = v)),
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Row(
+                          children: [
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text('精简模式', style: TextStyle(color: AppColors.white, fontSize: 15, fontWeight: FontWeight.w600)),
+                                  SizedBox(height: 2),
+                                  Text('上帝只发牌、夜晚提词和快速下一把，不记牌、不留历史；小于 8 人默认开启，8 人及以上自动关闭，也可手动切换', style: TextStyle(color: AppColors.muted, fontSize: 11, height: 1.4)),
+                                ],
+                              ),
+                            ),
+                            Switch(value: _minimal, onChanged: (v) => setState(() => _minimal = v)),
                           ],
                         ),
                       ),

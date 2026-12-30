@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -123,15 +125,57 @@ void applySystemChrome() {
   );
 }
 
+OverlayEntry? _appToastEntry;
+Timer? _appToastTimer;
+
+/// 顶部悬浮提示：不占底部布局、不拦截点击，避免遮住底部主按钮。
 void showAppToast(BuildContext context, String message, {int ms = 2400}) {
-  final messenger = ScaffoldMessenger.maybeOf(context);
-  if (messenger == null) return;
-  messenger
-    ..hideCurrentSnackBar()
-    ..showSnackBar(
-      SnackBar(
-        content: Text(message, textAlign: TextAlign.center),
-        duration: Duration(milliseconds: ms),
+  final overlay = Overlay.maybeOf(context, rootOverlay: true);
+  if (overlay == null) return;
+  _appToastTimer?.cancel();
+  final old = _appToastEntry;
+  if (old != null) {
+    try {
+      old.remove();
+    } catch (_) {}
+    _appToastEntry = null;
+  }
+  final entry = OverlayEntry(builder: (ctx) {
+    final top = MediaQuery.of(ctx).padding.top + 62;
+    return Positioned(
+      top: top,
+      left: 24,
+      right: 24,
+      child: IgnorePointer(
+        child: Center(
+          child: Material(
+            color: Colors.transparent,
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 420),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppColors.surface2,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: AppColors.line),
+                boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 16, offset: Offset(0, 6))],
+              ),
+              child: Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: AppColors.white, fontSize: 13, fontWeight: FontWeight.w600, height: 1.35),
+              ),
+            ),
+          ),
+        ),
       ),
     );
+  });
+  _appToastEntry = entry;
+  overlay.insert(entry);
+  _appToastTimer = Timer(Duration(milliseconds: ms), () {
+    if (identical(_appToastEntry, entry)) _appToastEntry = null;
+    try {
+      entry.remove();
+    } catch (_) {}
+  });
 }

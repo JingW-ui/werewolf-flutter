@@ -66,20 +66,32 @@ class BoardData {
 }
 
 class RoomSettings {
-  RoomSettings({this.manual});
+  RoomSettings({this.manual, this.minimal, this.flow});
 
   /// null 表示自动板子；非 null 表示手动计数。
   Map<String, int>? manual;
 
+  /// 精简模式：上帝端只发牌、夜晚提词和快速下一把，不记牌、不留历史。
+  bool? minimal;
+
+  /// 持久化的流程规则（夜晚顺序 / 女巫自救 / 同守同救）。
+  Map<String, dynamic>? flow;
+
   factory RoomSettings.fromJson(dynamic raw) {
     if (raw is! Map) return RoomSettings();
     final m = raw['manual'];
+    Map<String, int>? manual;
     if (m is Map) {
-      final map = <String, int>{};
-      m.forEach((k, v) => map['$k'] = asInt(v));
-      return RoomSettings(manual: map);
+      manual = <String, int>{};
+      m.forEach((k, v) => manual!['$k'] = asInt(v));
     }
-    return RoomSettings();
+    final flowRaw = raw['flow'];
+    final flow = flowRaw is Map ? Map<String, dynamic>.from(flowRaw) : null;
+    return RoomSettings(
+      manual: manual,
+      minimal: raw['minimal'] is bool ? raw['minimal'] as bool : null,
+      flow: flow,
+    );
   }
 }
 
