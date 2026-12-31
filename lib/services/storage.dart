@@ -7,16 +7,28 @@ class HostSession {
 }
 
 class PlayerSession {
-  const PlayerSession({required this.token, required this.name, required this.seat});
+  const PlayerSession({
+    required this.token,
+    required this.name,
+    required this.seat,
+  });
   final String token;
   final String name;
   final int seat;
+}
+
+class LandingAppearance {
+  const LandingAppearance({required this.stylized, required this.style});
+  final bool stylized;
+  final String style;
 }
 
 class WwStorage {
   static const _hostKey = 'ww_host_v1';
   static const _playerLastRoomKey = 'ww_player_last_room';
   static const _autoNarrKey = 'ww_auto_narr';
+  static const _landingStylizedKey = 'ww_landing_stylized';
+  static const _landingStyleKey = 'ww_landing_style';
 
   static String _playerKey(String roomId) => 'ww_player_v1_$roomId';
 
@@ -24,7 +36,8 @@ class WwStorage {
     final prefs = await SharedPreferences.getInstance();
     final roomId = prefs.getString('${_hostKey}_room');
     final token = prefs.getString('${_hostKey}_token');
-    if (roomId == null || roomId.isEmpty || token == null || token.isEmpty) return null;
+    if (roomId == null || roomId.isEmpty || token == null || token.isEmpty)
+      return null;
     return HostSession(roomId: roomId, godToken: token);
   }
 
@@ -54,6 +67,32 @@ class WwStorage {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_autoNarrKey, on ? '1' : '0');
+    } catch (_) {}
+  }
+
+  /// 主页外观：默认开启风格化整屏并选用浮雕石板，关闭后回到黑白简洁主页。
+  static Future<LandingAppearance> loadLandingAppearance() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final stylized = prefs.getString(_landingStylizedKey) != '0';
+      final style = prefs.getString(_landingStyleKey);
+      return LandingAppearance(
+        stylized: stylized,
+        style: (style == null || style.isEmpty) ? 'slate' : style,
+      );
+    } catch (_) {
+      return const LandingAppearance(stylized: true, style: 'slate');
+    }
+  }
+
+  static Future<void> saveLandingAppearance({
+    required bool stylized,
+    required String style,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_landingStylizedKey, stylized ? '1' : '0');
+      await prefs.setString(_landingStyleKey, style);
     } catch (_) {}
   }
 

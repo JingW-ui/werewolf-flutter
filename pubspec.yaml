@@ -2,7 +2,7 @@ name: werewolf_flutter
 description: "狼人杀·面杀版 —— 上帝提词台与玩家身份牌"
 publish_to: 'none'
 
-version: 1.6.6+15
+version: 1.6.7+16
 
 environment:
   sdk: ^3.13.7
@@ -26,6 +26,8 @@ flutter:
   uses-material-design: true
   assets:
     - assets/branding/bg_landing_full.png
+    - assets/branding/bg_landing_paper.png
+    - assets/branding/bg_landing_leather.png
     - assets/branding/logo_app_icon.svg
     - assets/branding/logo_mark.png
     - assets/branding/logo_mark.svg
