@@ -18,10 +18,26 @@ import 'shuffle_deck.dart';
 import 'widgets.dart';
 
 const ColorFilter _kGrayscale = ColorFilter.matrix(<double>[
-  0.2126, 0.7152, 0.0722, 0, 0,
-  0.2126, 0.7152, 0.0722, 0, 0,
-  0.2126, 0.7152, 0.0722, 0, 0,
-  0, 0, 0, 1, 0,
+  0.2126,
+  0.7152,
+  0.0722,
+  0,
+  0,
+  0.2126,
+  0.7152,
+  0.0722,
+  0,
+  0,
+  0.2126,
+  0.7152,
+  0.0722,
+  0,
+  0,
+  0,
+  0,
+  0,
+  1,
+  0,
 ]);
 
 const Map<String, String> _joinErrors = {
@@ -47,7 +63,8 @@ class PlayerPage extends StatefulWidget {
   State<PlayerPage> createState() => _PlayerPageState();
 }
 
-class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, WidgetsBindingObserver {
+class _PlayerPageState extends State<PlayerPage>
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   final WwApi _api = const WwApi();
   final AudioService _audio = AudioService();
   final TextEditingController _roomController = TextEditingController();
@@ -55,7 +72,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
   final FocusNode _roomFocus = FocusNode();
   final FocusNode _nameFocus = FocusNode();
   final math.Random _random = math.Random.secure();
-  final ValueNotifier<_WaitRosterData> _rosterNotifier = ValueNotifier(const _WaitRosterData(players: [], seat: 0, count: 0, maxPlayers: 20));
+  final ValueNotifier<_WaitRosterData> _rosterNotifier = ValueNotifier(
+    const _WaitRosterData(players: [], seat: 0, count: 0, maxPlayers: 20),
+  );
 
   late final AnimationController _flipController;
   late final AnimationController _shuffleController;
@@ -104,8 +123,14 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _flipController = AnimationController(vsync: this, duration: const Duration(milliseconds: 260));
-    _shuffleController = AnimationController(vsync: this, duration: const Duration(milliseconds: 2800));
+    _flipController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+    );
+    _shuffleController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2800),
+    );
     unawaited(_init());
   }
 
@@ -129,7 +154,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _roomId.isNotEmpty && _token.isNotEmpty) {
+    if (state == AppLifecycleState.resumed &&
+        _roomId.isNotEmpty &&
+        _token.isNotEmpty) {
       _pollOnce();
     }
   }
@@ -142,8 +169,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
 
   _WaitRosterData _rosterSnapshot() {
     final st = _state;
-    final players = List<PublicPlayer>.from(st?.players ?? const <PublicPlayer>[])
-      ..sort((a, b) => a.seat.compareTo(b.seat));
+    final players = List<PublicPlayer>.from(
+      st?.players ?? const <PublicPlayer>[],
+    )..sort((a, b) => a.seat.compareTo(b.seat));
     return _WaitRosterData(
       players: players,
       seat: st?.seat ?? _seat,
@@ -154,7 +182,8 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
 
   Future<void> _init() async {
     var room = normRoom(widget.initialRoom ?? '');
-    if (room.isEmpty) room = normRoom(await WwStorage.loadLastPlayerRoom() ?? '');
+    if (room.isEmpty)
+      room = normRoom(await WwStorage.loadLastPlayerRoom() ?? '');
     if (!mounted) return;
     if (room.isNotEmpty) {
       _roomId = room;
@@ -208,7 +237,10 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
         _restoring = false;
         _entered = true;
       });
-      await WwStorage.savePlayer(_roomId, PlayerSession(token: _token, name: _name, seat: _seat));
+      await WwStorage.savePlayer(
+        _roomId,
+        PlayerSession(token: _token, name: _name, seat: _seat),
+      );
       _enterRoom();
     } else if (isTransientError(j)) {
       _setState(() {
@@ -224,7 +256,8 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
         _token = '';
         _seat = 0;
         _state = null;
-        _joinError = j['error'] == 'room_not_found' || j['error'] == 'room_expired'
+        _joinError =
+            j['error'] == 'room_not_found' || j['error'] == 'room_expired'
             ? '房间不存在或已过期'
             : _joinErr(j);
       });
@@ -294,11 +327,16 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
         _entered = true;
         _restoring = false;
       });
-      await WwStorage.savePlayer(room, PlayerSession(token: _token, name: name, seat: _seat));
+      await WwStorage.savePlayer(
+        room,
+        PlayerSession(token: _token, name: name, seat: _seat),
+      );
       _enterRoom();
       return;
     }
-    if (j['error'] == 'room_moved' && j['roomId'] != null && _movedJoinTries < 3) {
+    if (j['error'] == 'room_moved' &&
+        j['roomId'] != null &&
+        _movedJoinTries < 3) {
       final moved = normRoom(asStr(j['roomId']));
       if (moved.length == 4 && moved != room) {
         _movedJoinTries++;
@@ -411,7 +449,10 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
       _joinTries = 0;
       _movedJoinTries = 0;
       _followingMove = false;
-      await WwStorage.savePlayer(newRoom, PlayerSession(token: _token, name: _name, seat: _seat));
+      await WwStorage.savePlayer(
+        newRoom,
+        PlayerSession(token: _token, name: _name, seat: _seat),
+      );
       if (!mounted || _disposed) return;
       _setState(() {
         _entered = true;
@@ -443,7 +484,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
       _roomController.text = newRoom;
       _roomId = newRoom;
       _nameController.text = effectiveName;
-      _joinError = j['error'] == 'name_taken' ? '新房间昵称冲突，请确认昵称后重新入座' : _joinErr(j);
+      _joinError = j['error'] == 'name_taken'
+          ? '新房间昵称冲突，请确认昵称后重新入座'
+          : _joinErr(j);
     });
     _updateWake(false);
   }
@@ -466,12 +509,15 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
               if (!valid) return;
               Navigator.of(ctx).pop(room);
             }
+
             return Container(
               padding: EdgeInsets.fromLTRB(20, 10, 20, 16 + kb),
               decoration: const BoxDecoration(
                 color: AppColors.surface,
                 borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
-                border: Border.fromBorderSide(BorderSide(color: AppColors.line)),
+                border: Border.fromBorderSide(
+                  BorderSide(color: AppColors.line),
+                ),
               ),
               child: SafeArea(
                 top: false,
@@ -483,13 +529,30 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
                       child: Container(
                         width: 36,
                         height: 4,
-                        decoration: BoxDecoration(color: AppColors.line, borderRadius: BorderRadius.circular(999)),
+                        decoration: BoxDecoration(
+                          color: AppColors.line,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 14),
-                    const Text('修改房间号', style: TextStyle(color: AppColors.white, fontSize: 19, fontWeight: FontWeight.w800)),
+                    const Text(
+                      '修改房间号',
+                      style: TextStyle(
+                        color: AppColors.white,
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
                     const SizedBox(height: 6),
-                    const Text('输入上帝屏幕上的 4 位房间号，当前昵称会保留', style: TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5)),
+                    const Text(
+                      '输入上帝屏幕上的 4 位房间号，当前昵称会保留',
+                      style: TextStyle(
+                        color: AppColors.muted,
+                        fontSize: 12,
+                        height: 1.5,
+                      ),
+                    ),
                     const SizedBox(height: 14),
                     TextField(
                       controller: ctrl,
@@ -502,9 +565,19 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
                       enableSuggestions: false,
                       inputFormatters: [
                         TextInputFormatter.withFunction((oldValue, newValue) {
-                          final raw = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
-                          final norm = raw.length > 4 ? raw.substring(0, 4) : raw;
-                          return newValue.copyWith(text: norm, selection: TextSelection.collapsed(offset: norm.length));
+                          final raw = newValue.text.replaceAll(
+                            RegExp(r'[^0-9]'),
+                            '',
+                          );
+                          final norm = raw.length > 4
+                              ? raw.substring(0, 4)
+                              : raw;
+                          return newValue.copyWith(
+                            text: norm,
+                            selection: TextSelection.collapsed(
+                              offset: norm.length,
+                            ),
+                          );
                         }),
                       ],
                       style: const TextStyle(
@@ -514,13 +587,18 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
                         letterSpacing: 8,
                         fontFeatures: [FontFeature.tabularFigures()],
                       ),
-                      decoration: const InputDecoration(hintText: '4 位房间号', counterText: ''),
+                      decoration: const InputDecoration(
+                        hintText: '4 位房间号',
+                        counterText: '',
+                      ),
                       onChanged: (_) => setSheetState(() {}),
                       onSubmitted: (_) => submit(),
                     ),
                     const SizedBox(height: 12),
                     AppButton(
-                      label: room == _roomId && room.length == 4 ? '已是当前房间' : '进入房间',
+                      label: room == _roomId && room.length == 4
+                          ? '已是当前房间'
+                          : '进入房间',
                       onTap: valid ? submit : null,
                     ),
                   ],
@@ -555,7 +633,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
     }
     if (!mounted || _disposed) return;
     if (j['ok'] != true || j['playerToken'] == null) {
-      final moved = j['error'] == 'room_moved' && j['roomId'] != null ? normRoom(asStr(j['roomId'])) : '';
+      final moved = j['error'] == 'room_moved' && j['roomId'] != null
+          ? normRoom(asStr(j['roomId']))
+          : '';
       _setState(() => _roomSwitching = false);
       showAppToast(
         context,
@@ -599,7 +679,10 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
       _failCount = 0;
       _joinError = '';
     });
-    await WwStorage.savePlayer(newRoom, PlayerSession(token: _token, name: name, seat: _seat));
+    await WwStorage.savePlayer(
+      newRoom,
+      PlayerSession(token: _token, name: name, seat: _seat),
+    );
     if (!mounted || _disposed) return;
     showAppToast(context, '已进入房间 $newRoom', ms: 2200);
     _enterRoom();
@@ -659,7 +742,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
         _entered = false;
         _restoring = false;
         _lastRoleKey = '';
-          _netText = '';
+        _netText = '';
         _joinError = '座位已失效，请重新入座';
       });
       _updateWake(false);
@@ -677,7 +760,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
       _updateWake(false);
     } else {
       _failCount++;
-      _setState(() => _netText = j['error'] == 'timeout' ? '网络较慢…' : '连接中断 · 重试中');
+      _setState(
+        () => _netText = j['error'] == 'timeout' ? '网络较慢…' : '连接中断 · 重试中',
+      );
       _schedulePoll(_pollDelayFor(_failCount));
     }
   }
@@ -700,12 +785,15 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
       if (s.status == 'playing') {
         final roundNow = s.round < 1 ? 1 : s.round;
         final playedAt = s.playedAt;
-        final newDeal = _lastStatus == 'finished' ||
-            (_lastPlayedAt != null && playedAt != null && playedAt != _lastPlayedAt) ||
+        final newDeal =
+            _lastStatus == 'finished' ||
+            (_lastPlayedAt != null &&
+                playedAt != null &&
+                playedAt != _lastPlayedAt) ||
             (_lastRound > 1 && roundNow == 1);
         if (newDeal) {
           _lastRoleKey = '';
-              _autoTimer?.cancel();
+          _autoTimer?.cancel();
           _autoTimer = null;
           _flipped = false;
           _flipController.value = 0;
@@ -717,7 +805,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
       final roleKey = s.myRole;
       if (s.status == 'playing' && roleKey != null && roleKey != _lastRoleKey) {
         _lastRoleKey = roleKey;
-          flash = true;
+        flash = true;
       }
       final dead = s.alive == false;
       if (dead != _lastDead) {
@@ -761,7 +849,11 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
   void _setFlipped(bool front, {bool withSound = false}) {
     _flipped = front;
     _setState(() {});
-    _flipController.animateTo(front ? 1 : 0, duration: const Duration(milliseconds: 260), curve: Curves.easeInOutCubic);
+    _flipController.animateTo(
+      front ? 1 : 0,
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeInOutCubic,
+    );
     if (withSound) _audio.oneShot('flip', 0.45);
   }
 
@@ -798,16 +890,22 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.black,
-      body: SafeArea(
-        bottom: false,
-        child: _buildBody(),
-      ),
+      body: SafeArea(bottom: false, child: _buildBody()),
     );
   }
 
   Widget _buildBody() {
     if (_restoring) {
-      return const Center(child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.gray)));
+      return const Center(
+        child: SizedBox(
+          width: 24,
+          height: 24,
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            color: AppColors.gray,
+          ),
+        ),
+      );
     }
     final st = _state;
     if (st == null) {
@@ -828,14 +926,24 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
       children: [
         if (!kbOpen) ...[
           Center(
-            child: Image.asset('assets/branding/logo_mark.png', width: 78, height: 78, filterQuality: FilterQuality.high),
+            child: Image.asset(
+              'assets/branding/logo_mark.png',
+              width: 78,
+              height: 78,
+              filterQuality: FilterQuality.high,
+            ),
           ),
           const SizedBox(height: 20),
         ],
         Center(
           child: Text(
             '加入房间',
-            style: TextStyle(color: AppColors.white, fontSize: kbOpen ? 22 : 28, fontWeight: FontWeight.w800, letterSpacing: 1),
+            style: TextStyle(
+              color: AppColors.white,
+              fontSize: kbOpen ? 22 : 28,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1,
+            ),
           ),
         ),
         if (!kbOpen) ...[
@@ -871,17 +979,20 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
                     ),
                   ),
                 ),
-                TextAction('更换', onTap: () {
-                  setState(() => _roomLocked = false);
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (!mounted || _disposed) return;
-                    _roomFocus.requestFocus();
-                    _roomController.selection = TextSelection(
-                      baseOffset: 0,
-                      extentOffset: _roomController.text.length,
-                    );
-                  });
-                }),
+                TextAction(
+                  '更换',
+                  onTap: () {
+                    setState(() => _roomLocked = false);
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (!mounted || _disposed) return;
+                      _roomFocus.requestFocus();
+                      _roomController.selection = TextSelection(
+                        baseOffset: 0,
+                        extentOffset: _roomController.text.length,
+                      );
+                    });
+                  },
+                ),
                 const SizedBox(width: 10),
               ],
             ),
@@ -900,7 +1011,10 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
               TextInputFormatter.withFunction((oldValue, newValue) {
                 final raw = newValue.text.replaceAll(RegExp(r'[^0-9]'), '');
                 final norm = raw.length > 4 ? raw.substring(0, 4) : raw;
-                return newValue.copyWith(text: norm, selection: TextSelection.collapsed(offset: norm.length));
+                return newValue.copyWith(
+                  text: norm,
+                  selection: TextSelection.collapsed(offset: norm.length),
+                );
               }),
             ],
             style: const TextStyle(
@@ -918,7 +1032,14 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
             onSubmitted: (_) => FocusScope.of(context).nextFocus(),
           ),
         const SizedBox(height: 18),
-        const Text('昵称', style: TextStyle(color: AppColors.gray, fontSize: 12, fontWeight: FontWeight.w600)),
+        const Text(
+          '昵称',
+          style: TextStyle(
+            color: AppColors.gray,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
         const SizedBox(height: 8),
         Row(
           children: [
@@ -928,8 +1049,15 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
                 focusNode: _nameFocus,
                 maxLength: 18,
                 textInputAction: TextInputAction.go,
-                style: const TextStyle(color: AppColors.white, fontSize: 16, fontWeight: FontWeight.w600),
-                decoration: const InputDecoration(hintText: '你的昵称', counterText: ''),
+                style: const TextStyle(
+                  color: AppColors.white,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
+                decoration: const InputDecoration(
+                  hintText: '你的昵称',
+                  counterText: '',
+                ),
                 onChanged: (_) {
                   _autoNick = false;
                   _joinTries = 0;
@@ -963,11 +1091,13 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
           child: LayoutBuilder(
             builder: (context, constraints) {
               return SingleChildScrollView(
-                keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
                 padding: EdgeInsets.fromLTRB(28, kbOpen ? 8 : 20, 28, 12),
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
-                    minHeight: (constraints.maxHeight - (kbOpen ? 20 : 32)).clamp(0.0, double.infinity),
+                    minHeight: (constraints.maxHeight - (kbOpen ? 20 : 32))
+                        .clamp(0.0, double.infinity),
                   ),
                   child: Center(
                     child: ConstrainedBox(
@@ -995,7 +1125,11 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
                       ErrorBanner(_joinError),
                       const SizedBox(height: 12),
                     ],
-                    AppButton(label: '入座', loading: _joining, onTap: _joining ? null : _doJoin),
+                    AppButton(
+                      label: '入座',
+                      loading: _joining,
+                      onTap: _joining ? null : _doJoin,
+                    ),
                   ],
                 ),
               ),
@@ -1003,26 +1137,6 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
           ),
         ),
       ],
-    );
-  }
-
-  Widget _waitCardBack({double opacity = 1, double width = 54, double height = 81}) {
-    final radius = math.max(8.0, width * 0.09);
-    return Opacity(
-      opacity: opacity,
-      child: Container(
-        width: width,
-        height: height,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(radius),
-          border: Border.all(color: AppColors.line),
-          boxShadow: [BoxShadow(color: const Color(0x99000000), blurRadius: width * 0.26, offset: Offset(0, width * 0.09))],
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(radius - 1),
-          child: Image.asset('assets/cards/back.webp', fit: BoxFit.cover),
-        ),
-      ),
     );
   }
 
@@ -1035,7 +1149,11 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
             padding: const EdgeInsets.only(left: 8),
             child: IconButton(
               onPressed: () => Navigator.of(context).maybePop(),
-              icon: const Icon(Icons.arrow_back_rounded, color: AppColors.white, size: 24),
+              icon: const Icon(
+                Icons.arrow_back_rounded,
+                color: AppColors.white,
+                size: 24,
+              ),
               tooltip: '返回',
             ),
           ),
@@ -1046,7 +1164,14 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text('房间', style: TextStyle(color: AppColors.muted, fontSize: 13, fontWeight: FontWeight.w600)),
+                  const Text(
+                    '房间',
+                    style: TextStyle(
+                      color: AppColors.muted,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
                   const SizedBox(width: 6),
                   Text(
                     _roomId.isEmpty ? '----' : _roomId,
@@ -1065,9 +1190,20 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.edit_rounded, size: 11, color: AppBtn.textWeak),
+                        Icon(
+                          Icons.edit_rounded,
+                          size: 11,
+                          color: AppBtn.textWeak,
+                        ),
                         SizedBox(width: 3),
-                        Text('换房', style: TextStyle(color: AppBtn.textWeak, fontSize: 11, fontWeight: FontWeight.w600)),
+                        Text(
+                          '换房',
+                          style: TextStyle(
+                            color: AppBtn.textWeak,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -1094,9 +1230,20 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.people_alt_outlined, size: 16, color: AppBtn.text),
+                        Icon(
+                          Icons.people_alt_outlined,
+                          size: 16,
+                          color: AppBtn.text,
+                        ),
                         SizedBox(width: 5),
-                        Text('名单', style: TextStyle(color: AppBtn.text, fontSize: 13, fontWeight: FontWeight.w700)),
+                        Text(
+                          '名单',
+                          style: TextStyle(
+                            color: AppBtn.text,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -1113,7 +1260,8 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
     _rosterNotifier.value = _rosterSnapshot();
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => _WaitRosterPage(notifier: _rosterNotifier, roomId: _roomId),
+        builder: (_) =>
+            _WaitRosterPage(notifier: _rosterNotifier, roomId: _roomId),
       ),
     );
   }
@@ -1142,7 +1290,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
     }
     final cheerRaw = j['shuffleCheer'];
     final cheerId = cheerRaw is Map ? asInt(cheerRaw['id']) : 0;
-    final variant = cheerId > 0 ? shuffleVariantForId(cheerId) : randomShuffleVariant(_random);
+    final variant = cheerId > 0
+        ? shuffleVariantForId(cheerId)
+        : randomShuffleVariant(_random);
     showAppToast(
       context,
       j['throttled'] == true ? '洗得飞快！上帝正在手忙脚乱' : '帮上帝洗了一把牌，手气 +1',
@@ -1161,198 +1311,93 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
     _setState(() => _helpShuffleBusy = false);
   }
 
-  Widget _waitDeck(double cardW, int count) {
-    final n = count < 1 ? 1 : count;
-    final cardH = cardW * 1.5;
-    final spread = n <= 1 ? 0.0 : math.min(0.34, 0.05 + 0.026 * (n - 1));
-    return AnimatedBuilder(
-      animation: _shuffleController,
-      builder: (context, _) {
-        final p = _shuffleController.value;
-        final active = p > 0 && p < 1;
-        final arc = active ? math.sin(p * math.pi) : 0.0;
-        final cards = <MapEntry<double, Widget>>[];
-        for (var i = 0; i < n; i++) {
-          final t = n == 1 ? 0.0 : (i / (n - 1)) * 2 - 1;
-          final wave = math.sin(p * math.pi * 4 + i * 0.85);
-          final swing = math.sin(p * math.pi * 2 + i * 0.55);
-          final angle = t * spread + (active ? wave * arc * 0.26 : 0);
-          final dx = t * cardW * 0.10 + (active ? swing * arc * cardW * 0.075 : 0);
-          final dy = t * t * cardH * 0.05 - (active ? arc * cardH * (0.03 + 0.055 * ((i % 3) / 2)) : 0);
-          final scale = active ? 1 + 0.05 * wave * arc : 1.0;
-          final opacity = 0.78 + 0.22 * (1 - t.abs());
-          final card = Transform.translate(
-            offset: Offset(dx, dy),
-            child: Transform.scale(
-              scale: scale,
-              child: Transform.rotate(
-                angle: angle,
-                child: _waitCardBack(opacity: opacity, width: cardW, height: cardH),
-              ),
-            ),
-          );
-          cards.add(MapEntry(t.abs(), card));
-        }
-        cards.sort((a, b) => b.key.compareTo(a.key));
-        return SizedBox(
-          width: cardW,
-          height: cardH,
-          child: Stack(
-            alignment: Alignment.center,
-            clipBehavior: Clip.none,
-            children: [for (final card in cards) card.value],
-          ),
-        );
-      },
-    );
-  }
-
   Widget _buildWait(PlayerRoom? st) {
     final seat = st?.seat ?? _seat;
-    final name = (st?.name ?? _name).isEmpty ? _nameController.text.trim() : (st?.name ?? _name);
+    final name = (st?.name ?? _name).isEmpty
+        ? _nameController.text.trim()
+        : (st?.name ?? _name);
     final count = st?.playerCount ?? 0;
-    final maxPlayers = st?.maxPlayers ?? 20;
     final syncing = st != null && st.status != 'lobby';
-    final progress = maxPlayers > 0 ? (count / maxPlayers).clamp(0.0, 1.0).toDouble() : 0.0;
 
     final page = Column(
       children: [
         _waitRoomHeader(),
-        Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: LayoutBuilder(
-              builder: (context, box) {
-                final cardW = math.min(box.maxWidth * 0.86, box.maxHeight * 0.88 / 1.5);
-                return Center(child: _waitDeck(math.max(150.0, cardW), count));
-              },
+        const Padding(
+          padding: EdgeInsets.only(top: 6, bottom: 2),
+          child: Text(
+            '等待上帝发牌中',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppColors.dim,
+              fontSize: 10,
+              letterSpacing: 3,
             ),
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(18, 0, 18, 14),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 2),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              if (st == null || st.status == 'lobby') ...[
-                Center(
-                  child: Semantics(
-                    button: true,
-                    label: '帮上帝洗牌',
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: _helpShuffleBusy ? null : _helpShuffle,
-                      child: AnimatedOpacity(
-                        duration: const Duration(milliseconds: 180),
-                        opacity: _helpShuffleBusy ? 0.55 : 1,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: AppColors.surface2,
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(color: AppColors.line),
-                          ),
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.shuffle_rounded, size: 15, color: AppColors.white),
-                              SizedBox(width: 6),
-                              Text(
-                                '帮上帝洗牌',
-                                style: TextStyle(
-                                  color: AppColors.white,
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.3,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+              Text(
+                seat > 0 ? '$seat 号' : '— 号',
+                style: const TextStyle(
+                  color: AppColors.gray,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: [FontFeature.tabularFigures()],
                 ),
-                const SizedBox(height: 12),
-              ],
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: AppBtn.bg,
-                      borderRadius: BorderRadius.circular(9),
-                      border: Border.all(color: AppBtn.borderStrong),
-                    ),
-                    child: Text(
-                      seat > 0 ? '$seat 号' : '— 号',
-                      style: const TextStyle(
-                        color: AppBtn.textStrong,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w800,
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      name.isEmpty ? '玩家' : name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: AppBtn.textStrong,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.2,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    syncing ? '同步身份牌…' : '已入座',
-                    style: const TextStyle(color: AppColors.muted, fontSize: 11, fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    '$count',
-                    style: const TextStyle(
-                      color: AppColors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  Text(
-                    ' / $maxPlayers',
-                    style: const TextStyle(
-                      color: AppColors.muted,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      fontFeatures: [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
               ),
-              const SizedBox(height: 10),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(999),
-                child: SizedBox(
-                  height: 3,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Container(color: AppColors.surface3),
-                      FractionallySizedBox(
-                        widthFactor: progress,
-                        alignment: Alignment.centerLeft,
-                        child: Container(color: AppColors.white),
-                      ),
-                    ],
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  name.isEmpty ? '玩家' : name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.2,
                   ),
                 ),
               ),
             ],
+          ),
+        ),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final stageW = math.min(box.maxWidth, 560.0);
+              return Center(
+                child: SizedBox(
+                  width: stageW,
+                  height: box.maxHeight,
+                  child: ShuffleDeck(
+                    animation: const AlwaysStoppedAnimation<double>(1.0),
+                    variant: _shuffleVariant,
+                    onTap:
+                        (st == null || st.status == 'lobby') &&
+                            !_helpShuffleBusy
+                        ? _helpShuffle
+                        : null,
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 0, 18, 20),
+          child: Text(
+            syncing ? '同步身份牌…' : '已入座 $count 人',
+            style: const TextStyle(
+              color: AppColors.muted,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.5,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
           ),
         ),
       ],
@@ -1377,7 +1422,10 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
                   children: [
                     Positioned.fill(
                       child: Center(
-                        child: ShuffleDeck(animation: _shuffleController, variant: _shuffleVariant),
+                        child: ShuffleDeck(
+                          animation: _shuffleController,
+                          variant: _shuffleVariant,
+                        ),
                       ),
                     ),
                     Positioned(
@@ -1388,7 +1436,11 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
                         child: Center(
                           child: Text(
                             '正在帮上帝洗牌',
-                            style: TextStyle(color: AppColors.dim, fontSize: 10, letterSpacing: 3),
+                            style: TextStyle(
+                              color: AppColors.dim,
+                              fontSize: 10,
+                              letterSpacing: 3,
+                            ),
                           ),
                         ),
                       ),
@@ -1413,9 +1465,23 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: const [
-                SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.white)),
+                SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: AppColors.white,
+                  ),
+                ),
                 SizedBox(height: 12),
-                Text('正在进入新房间…', style: TextStyle(color: AppColors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                Text(
+                  '正在进入新房间…',
+                  style: TextStyle(
+                    color: AppColors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ],
             ),
           ),
@@ -1427,7 +1493,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
   Widget _buildCard(PlayerRoom s) {
     final role = kRoles[s.myRole]!;
     final dead = !s.alive;
-    final winner = s.status == 'finished' ? (s.winner == 'wolf' ? '狼人胜利' : '好人胜利') : null;
+    final winner = s.status == 'finished'
+        ? (s.winner == 'wolf' ? '狼人胜利' : '好人胜利')
+        : null;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -1447,14 +1515,35 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
               padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
               child: Row(
                 children: [
-                  Text('房间 ${s.roomId}', style: const TextStyle(color: AppColors.muted, fontSize: 13, fontWeight: FontWeight.w600, letterSpacing: 1)),
+                  Text(
+                    '房间 ${s.roomId}',
+                    style: const TextStyle(
+                      color: AppColors.muted,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 1,
+                    ),
+                  ),
                   const Spacer(),
                   NetBadge(text: _netText),
                   if (_netText.isNotEmpty) const SizedBox(width: 8),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-                    decoration: BoxDecoration(color: AppColors.surface2, borderRadius: BorderRadius.circular(999)),
-                    child: Text('${s.seat} 号', style: const TextStyle(color: AppColors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.surface2,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '${s.seat} 号',
+                      style: const TextStyle(
+                        color: AppColors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -1476,7 +1565,13 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
     );
   }
 
-  Widget _buildFlipCard(Role role, double w, double h, bool dead, String? winner) {
+  Widget _buildFlipCard(
+    Role role,
+    double w,
+    double h,
+    bool dead,
+    String? winner,
+  ) {
     return AnimatedBuilder(
       animation: _flipController,
       builder: (context, _) {
@@ -1518,11 +1613,22 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
                       child: Transform.rotate(
                         angle: -0.18,
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
-                          decoration: BoxDecoration(color: AppColors.white, borderRadius: BorderRadius.circular(10)),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 22,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.white,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
                           child: const Text(
                             '已出局',
-                            style: TextStyle(color: AppColors.black, fontSize: 24, fontWeight: FontWeight.w900, letterSpacing: 4),
+                            style: TextStyle(
+                              color: AppColors.black,
+                              fontSize: 24,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 4,
+                            ),
                           ),
                         ),
                       ),
@@ -1534,14 +1640,22 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
                       bottom: 16,
                       child: Center(
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 7,
+                          ),
                           decoration: BoxDecoration(
                             color: const Color(0xCC000000),
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Text(
                             winner,
-                            style: const TextStyle(color: AppColors.white, fontSize: 14, fontWeight: FontWeight.w700, letterSpacing: 2),
+                            style: const TextStyle(
+                              color: AppColors.white,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 2,
+                            ),
                           ),
                         ),
                       ),
@@ -1583,7 +1697,10 @@ class _WaitRosterPage extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppBtn.bg,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: me ? AppBtn.borderStrong : AppBtn.borderWeak, width: me ? 1.3 : 1),
+        border: Border.all(
+          color: me ? AppBtn.borderStrong : AppBtn.borderWeak,
+          width: me ? 1.3 : 1,
+        ),
       ),
       child: Row(
         children: [
@@ -1594,7 +1711,9 @@ class _WaitRosterPage extends StatelessWidget {
             decoration: BoxDecoration(
               color: AppBtn.bg,
               borderRadius: BorderRadius.circular(11),
-              border: Border.all(color: me ? AppBtn.borderStrong : AppBtn.borderWeak),
+              border: Border.all(
+                color: me ? AppBtn.borderStrong : AppBtn.borderWeak,
+              ),
             ),
             child: Text(
               '${p.seat}',
@@ -1625,7 +1744,9 @@ class _WaitRosterPage extends StatelessWidget {
               decoration: BoxDecoration(
                 color: AppBtn.bg,
                 borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: me ? AppBtn.borderStrong : AppBtn.border),
+                border: Border.all(
+                  color: me ? AppBtn.borderStrong : AppBtn.border,
+                ),
               ),
               child: Text(
                 me ? '你' : '人机',
@@ -1660,7 +1781,11 @@ class _WaitRosterPage extends StatelessWidget {
                         padding: const EdgeInsets.only(left: 4),
                         child: IconButton(
                           onPressed: () => Navigator.of(context).maybePop(),
-                          icon: const Icon(Icons.arrow_back_rounded, color: AppColors.white, size: 24),
+                          icon: const Icon(
+                            Icons.arrow_back_rounded,
+                            color: AppColors.white,
+                            size: 24,
+                          ),
                           tooltip: '返回',
                         ),
                       ),
@@ -1671,18 +1796,30 @@ class _WaitRosterPage extends StatelessWidget {
                           children: [
                             const Text(
                               '入座名单',
-                              style: TextStyle(color: AppColors.white, fontSize: 18, fontWeight: FontWeight.w800, letterSpacing: 1),
+                              style: TextStyle(
+                                color: AppColors.white,
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1,
+                              ),
                             ),
                             Text(
                               '房间 ${roomId.isEmpty ? '----' : roomId}',
-                              style: const TextStyle(color: AppColors.muted, fontSize: 11, fontWeight: FontWeight.w600),
+                              style: const TextStyle(
+                                color: AppColors.muted,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ],
                         ),
                       ),
                       Container(
                         margin: const EdgeInsets.only(right: 16),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
+                        ),
                         decoration: BoxDecoration(
                           color: AppBtn.bg,
                           borderRadius: BorderRadius.circular(999),
@@ -1705,13 +1842,20 @@ class _WaitRosterPage extends StatelessWidget {
                 Expanded(
                   child: players.isEmpty
                       ? const Center(
-                          child: Text('等待其他玩家入座…', style: TextStyle(color: AppColors.dim, fontSize: 13)),
+                          child: Text(
+                            '等待其他玩家入座…',
+                            style: TextStyle(
+                              color: AppColors.dim,
+                              fontSize: 13,
+                            ),
+                          ),
                         )
                       : ListView.separated(
                           padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
                           itemCount: players.length,
                           separatorBuilder: (_, _) => const SizedBox(height: 8),
-                          itemBuilder: (context, i) => _tile(players[i], data.seat),
+                          itemBuilder: (context, i) =>
+                              _tile(players[i], data.seat),
                         ),
                 ),
               ],

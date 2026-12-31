@@ -2,7 +2,7 @@ name: werewolf_flutter
 description: "狼人杀·面杀版 —— 上帝提词台与玩家身份牌"
 publish_to: 'none'
 
-version: 1.6.8+17
+version: 1.6.9+18
 
 environment:
   sdk: ^3.13.7

@@ -904,10 +904,16 @@ class _ShuffleAuraPainter extends CustomPainter {
 
 /// 10 张牌背的洗牌舞台。上帝端大厅与玩家端等待页共用，保证动画一致。
 class ShuffleDeck extends StatelessWidget {
-  const ShuffleDeck({super.key, required this.animation, this.variant = 0});
+  const ShuffleDeck({
+    super.key,
+    required this.animation,
+    this.variant = 0,
+    this.onTap,
+  });
 
   final Animation<double> animation;
   final int variant;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -958,38 +964,42 @@ class ShuffleDeck extends StatelessWidget {
                         child: Transform(
                           alignment: Alignment.center,
                           transform: matrix,
-                          child: Container(
-                            width: cardW,
-                            height: cardH,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(
-                                color: const Color(0x40FFFFFF),
-                                width: 0.9,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Color.fromRGBO(
-                                    255,
-                                    255,
-                                    255,
-                                    (0.12 * pose.glow).clamp(0.0, 1.0),
+                          child: GestureDetector(
+                            onTap: onTap,
+                            behavior: HitTestBehavior.opaque,
+                            child: Container(
+                              width: cardW,
+                              height: cardH,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: const Color(0x40FFFFFF),
+                                  width: 0.9,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Color.fromRGBO(
+                                      255,
+                                      255,
+                                      255,
+                                      (0.12 * pose.glow).clamp(0.0, 1.0),
+                                    ),
+                                    blurRadius: 34,
+                                    spreadRadius: 2,
                                   ),
-                                  blurRadius: 34,
-                                  spreadRadius: 2,
+                                  const BoxShadow(
+                                    color: Color(0x99000000),
+                                    blurRadius: 22,
+                                    offset: Offset(0, 10),
+                                  ),
+                                ],
+                              ),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(13),
+                                child: Image.asset(
+                                  'assets/cards/back.webp',
+                                  fit: BoxFit.cover,
                                 ),
-                                const BoxShadow(
-                                  color: Color(0x99000000),
-                                  blurRadius: 22,
-                                  offset: Offset(0, 10),
-                                ),
-                              ],
-                            ),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(13),
-                              child: Image.asset(
-                                'assets/cards/back.webp',
-                                fit: BoxFit.cover,
                               ),
                             ),
                           ),
