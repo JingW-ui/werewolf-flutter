@@ -3352,7 +3352,7 @@ class _HostPageState extends State<HostPage>
     final showPanel = !minimal && _panelVisible(st);
     final cueSize = showPanel
         ? (st.text.length <= 6 ? 34.0 : (st.text.length <= 9 ? 30.0 : 26.0))
-        : (st.text.length <= 6 ? 52.0 : (st.text.length <= 9 ? 44.0 : 38.0));
+        : (st.text.length <= 6 ? 40.0 : (st.text.length <= 9 ? 33.0 : 28.0));
 
     return Column(
       children: [
@@ -3372,7 +3372,7 @@ class _HostPageState extends State<HostPage>
         ),
         Expanded(
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 22),
+            padding: const EdgeInsets.symmetric(horizontal: 24),
             child: Column(
               children: [
                 const SizedBox(height: 8),
@@ -3491,15 +3491,20 @@ class _HostPageState extends State<HostPage>
                                   ),
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Text(
-                                      st.text,
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        color: AppColors.white,
-                                        fontSize: cueSize,
-                                        fontWeight: FontWeight.w800,
-                                        height: 1.25,
-                                        letterSpacing: 1.2,
+                                    FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        st.text,
+                                        maxLines: 1,
+                                        softWrap: false,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: AppColors.white,
+                                          fontSize: cueSize,
+                                          fontWeight: FontWeight.w800,
+                                          height: 1.25,
+                                          letterSpacing: 1.2,
+                                        ),
                                       ),
                                     ),
                                     if (st.sub.isNotEmpty) ...[
@@ -3538,7 +3543,8 @@ class _HostPageState extends State<HostPage>
                             ],
                           ),
                         )
-                      : Center(
+                      : Align(
+                          alignment: const Alignment(0, -0.06),
                           child: AnimatedSwitcher(
                             duration: const Duration(milliseconds: 200),
                             switchInCurve: Curves.easeOut,
@@ -3557,28 +3563,27 @@ class _HostPageState extends State<HostPage>
                               key: ValueKey('$round-${pos.idx}-${st.text}'),
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Text(
-                                  st.text,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: AppColors.white,
-                                    fontSize: cueSize,
-                                    fontWeight: FontWeight.w800,
-                                    height: 1.25,
-                                    letterSpacing: 1.5,
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    st.text,
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      color: AppColors.white,
+                                      fontSize: cueSize,
+                                      fontWeight: FontWeight.w800,
+                                      height: 1.25,
+                                      letterSpacing: 1.5,
+                                    ),
                                   ),
                                 ),
                                 if (st.sub.isNotEmpty) ...[
-                                  const SizedBox(height: 18),
-                                  Container(
+                                  const SizedBox(height: 12),
+                                  Padding(
                                     padding: const EdgeInsets.symmetric(
-                                      horizontal: 18,
-                                      vertical: 10,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.surface,
-                                      borderRadius: BorderRadius.circular(14),
-                                      border: Border.all(color: AppColors.line),
+                                      horizontal: 16,
                                     ),
                                     child: Text(
                                       st.sub,
@@ -3586,8 +3591,8 @@ class _HostPageState extends State<HostPage>
                                       style: const TextStyle(
                                         color: AppColors.gray,
                                         fontSize: 18,
-                                        fontWeight: FontWeight.w600,
-                                        height: 1.45,
+                                        fontWeight: FontWeight.w500,
+                                        height: 1.4,
                                       ),
                                     ),
                                   ),
@@ -3620,7 +3625,7 @@ class _HostPageState extends State<HostPage>
                         onTap: _narrateCurrent,
                       ),
                     ),
-                    const SizedBox(width: 10),
+                    const SizedBox(width: 12),
                     Expanded(
                       flex: 14,
                       child: AppButton(
@@ -3631,7 +3636,7 @@ class _HostPageState extends State<HostPage>
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 40),
               ],
             ),
           ),
