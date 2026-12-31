@@ -1018,7 +1018,6 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
     if (j['ok'] == true && mounted) {
       _setState(() => _narrating = false);
       unawaited(_playShuffle());
-      showAppToast(context, '已回到大厅，正在洗牌');
     }
   }
 
@@ -2335,24 +2334,83 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
         : (n < kMinPlayers ? '至少 2 人入座' : (b.valid ? '' : b.reason));
     final canStart = reason.isEmpty && !_shuffling;
 
+    final topBar = TopBar(
+      title: '狼人杀',
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          NetBadge(text: _netText),
+          if (_netText.isNotEmpty) const SizedBox(width: 6),
+          TextAction('图鉴', onTap: _openGallery),
+          TextAction('设置', onTap: _openSettings),
+        ],
+      ),
+    );
+
+    // 洗牌时整屏都是牌堆舞台：顶栏和其他控件全部隐藏，仅留角落里的极弱提示。
+    if (_shuffling) {
+      return SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final stageW = math.min(constraints.maxWidth, 560.0);
+            return Stack(
+              children: [
+                Positioned.fill(
+                  child: Center(
+                    child: SizedBox(
+                      width: stageW,
+                      height: constraints.maxHeight,
+                      child: _ShuffleDeck(animation: _shuffleController),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: 10,
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    child: Center(
+                      child: Text(
+                        '正在洗牌',
+                        style: TextStyle(color: AppColors.dim, fontSize: 10, letterSpacing: 3),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  bottom: 8,
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    child: Center(
+                      child: Text(
+                        '牌堆洗牌中…  ·  房间 $_roomId  ·  已入座 $n / ${r.maxPlayers}',
+                        style: const TextStyle(
+                          color: AppColors.dim,
+                          fontSize: 10,
+                          letterSpacing: 0.5,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+    }
+
     return Column(
       children: [
-        TopBar(
-          title: '狼人杀',
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              NetBadge(text: _netText),
-              if (_netText.isNotEmpty) const SizedBox(width: 6),
-              TextAction('图鉴', onTap: _openGallery),
-              TextAction('设置', onTap: _openSettings),
-            ],
-          ),
-        ),
+        topBar,
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final qrSize = math.min(constraints.maxWidth * 0.86, constraints.maxHeight * 0.56).clamp(150.0, 380.0);
+              final qrSize = math.min(constraints.maxWidth * 0.56, constraints.maxHeight * 0.34).clamp(130.0, 240.0);
+              final qrBoxSize = qrSize + 20;
+              final shuffleW = math.min(constraints.maxWidth - 36, 440.0);
               return SingleChildScrollView(
                 padding: const EdgeInsets.fromLTRB(18, 8, 18, 10),
                 child: ConstrainedBox(
@@ -2370,19 +2428,19 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                           const SizedBox(height: 10),
                           if (_shuffling) ...[
                             SizedBox(
-                              width: math.min(constraints.maxWidth * 0.86, 360),
-                              height: qrSize * 0.76,
+                              width: shuffleW,
+                              height: qrBoxSize + 28,
                               child: _ShuffleDeck(animation: _shuffleController),
                             ),
                             const SizedBox(height: 8),
                             const Text('牌堆洗牌中…', style: TextStyle(color: AppColors.gray, fontSize: 13, fontWeight: FontWeight.w600)),
                           ] else
                             Container(
-                              padding: const EdgeInsets.all(12),
+                              padding: const EdgeInsets.all(10),
                               decoration: BoxDecoration(
                                 color: AppColors.white,
-                                borderRadius: BorderRadius.circular(22),
-                                boxShadow: const [BoxShadow(color: Color(0x14FFFFFF), blurRadius: 36, offset: Offset(0, 10))],
+                                borderRadius: BorderRadius.circular(20),
+                                boxShadow: const [BoxShadow(color: Color(0x14FFFFFF), blurRadius: 32, offset: Offset(0, 10))],
                               ),
                               child: QrImageView(
                                 data: playerUrlFor(_roomId),
@@ -2414,15 +2472,16 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                                       crossAxisAlignment: CrossAxisAlignment.baseline,
                                       textBaseline: TextBaseline.alphabetic,
                                       children: [
-                                        const Text('房间', style: TextStyle(color: AppColors.muted, fontSize: 11, letterSpacing: 1)),
-                                        const SizedBox(width: 6),
+                                        const Text('房间', style: TextStyle(color: AppColors.muted, fontSize: 12, letterSpacing: 1)),
+                                        const SizedBox(width: 7),
                                         Text(
                                           _roomId,
                                           style: const TextStyle(
                                             color: AppColors.white,
-                                            fontSize: 20,
-                                            fontWeight: FontWeight.w700,
-                                            letterSpacing: 2,
+                                            fontSize: 29,
+                                            fontWeight: FontWeight.w800,
+                                            letterSpacing: 3,
+                                            height: 1.0,
                                             fontFeatures: [FontFeature.tabularFigures()],
                                           ),
                                         ),
@@ -2435,8 +2494,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                               Text.rich(
                                 TextSpan(
                                   children: [
-                                    const TextSpan(text: '已入座 ', style: TextStyle(color: AppColors.muted, fontSize: 12)),
-                                    TextSpan(text: '$n / ${r.maxPlayers}', style: const TextStyle(color: AppColors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+                                    const TextSpan(text: '已入座 ', style: TextStyle(color: AppColors.muted, fontSize: 13)),
+                                    TextSpan(text: '$n / ${r.maxPlayers}', style: const TextStyle(color: AppColors.white, fontSize: 16, fontWeight: FontWeight.w700)),
                                   ],
                                 ),
                                 style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]),
@@ -3605,6 +3664,236 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
   }
 }
 
+class _ShufflePose {
+  const _ShufflePose({
+    required this.x,
+    required this.y,
+    required this.rotZ,
+    required this.rotY,
+    required this.rotX,
+    required this.scale,
+    required this.depth,
+    required this.glow,
+  });
+
+  final double x;
+  final double y;
+  final double rotZ;
+  final double rotY;
+  final double rotX;
+  final double scale;
+  final double depth;
+  final double glow;
+}
+
+double _shuffleClamp01(double v) => v < 0 ? 0 : (v > 1 ? 1 : v);
+double _shuffleLerp(double a, double b, double t) => a + (b - a) * t;
+
+_ShufflePose _shuffleFanPose(
+  int i,
+  double w,
+  double h,
+  double cw, {
+  required double sx,
+  required double sy,
+  required double tilt,
+  bool mirrored = false,
+  double scale = 1,
+}) {
+  final side = i < 5 ? -1.0 : 1.0;
+  final lane = (i % 5) - 2.0;
+  final split = mirrored ? -side : side;
+  return _ShufflePose(
+    x: split * w * 0.175 * sx + lane * cw * 0.02,
+    y: lane * h * 0.1175 * sy,
+    rotZ: (lane * 0.05 + split * 0.05) * tilt,
+    rotY: 0,
+    rotX: 0,
+    scale: scale,
+    depth: i * 0.02,
+    glow: 0,
+  );
+}
+
+double _shuffleRingAngle(int i, double u) =>
+    -math.pi / 2 + i * math.pi * 0.2 + u * math.pi * 2 * 1.35;
+
+_ShufflePose _shuffleRingPose(int i, double u, double w, double h) {
+  final angle = _shuffleRingAngle(i, u);
+  final rp = 1 + 0.075 * math.sin(u * math.pi * 3 + i * 0.7);
+  final x = math.cos(angle) * w * 0.285 * rp;
+  final y = math.sin(angle) * h * 0.270 * rp;
+  final rotZ = angle + math.pi / 2 + math.sin(u * math.pi * 4 + i * 0.5) * 0.16;
+  final rotY = math.sin(u * math.pi * 4 + i * 0.6) * 0.62;
+  final rotX = math.sin(u * math.pi * 2 + i * 0.4) * 0.12;
+  final scale = 0.93 + 0.08 * math.sin(u * math.pi * 4 + i * 0.8);
+  final depth = 0.5 + 0.5 * math.sin(angle);
+  final glow = 0.4 + 0.6 * (0.5 + 0.5 * math.sin(u * math.pi * 2 + i * 0.3));
+  return _ShufflePose(
+    x: x,
+    y: y,
+    rotZ: rotZ,
+    rotY: rotY,
+    rotX: rotX,
+    scale: scale,
+    depth: depth,
+    glow: glow,
+  );
+}
+
+_ShufflePose _shufflePoseAt(int i, double p, double w, double h, double cw, double ch) {
+  final side = i < 5 ? -1.0 : 1.0;
+  final lane = (i % 5) - 2.0;
+
+  // ① 蓄势展开：两叠牌向四周撑开。
+  if (p < 0.11) {
+    final a = Curves.easeOutCubic.transform(_shuffleClamp01(p / 0.11));
+    return _shuffleFanPose(i, w, h, cw, sx: 1 + 0.12 * a, sy: 1 + 0.07 * a, tilt: 1 + 0.35 * a);
+  }
+
+  // ② 交叉瀑布：左右两叠交替飞越中心，带 3D 翻转与弧线。
+  if (p < 0.455) {
+    final step = i < 5 ? i * 2 : (i - 5) * 2 + 1;
+    final b0 = 0.11 + step * 0.011;
+    final q = _shuffleClamp01((p - b0) / 0.245);
+    final from = _shuffleFanPose(i, w, h, cw, sx: 1.12, sy: 1.07, tilt: 1.35);
+    final to = _shuffleFanPose(i, w, h, cw, sx: 1.07, sy: 1.04, tilt: 1.20, mirrored: true);
+    if (q <= 0) return from;
+    final qe = Curves.easeInOutCubic.transform(q);
+    final arc = math.sin(math.pi * q);
+    return _ShufflePose(
+      x: _shuffleLerp(from.x, to.x, qe),
+      y: _shuffleLerp(from.y, to.y, qe) - side * arc * h * 0.095 + arc * lane * h * 0.006,
+      rotZ: _shuffleLerp(from.rotZ, to.rotZ, qe) + side * arc * 0.55,
+      rotY: side * q * math.pi * 2,
+      rotX: arc * 0.18,
+      scale: 1 + 0.10 * arc,
+      depth: arc * 1.2 + i * 0.01,
+      glow: arc,
+    );
+  }
+
+  // ③ 螺旋漩涡：10 张牌排成椭圆花环，绕中心旋转约 1.35 圈并上下翻飞。
+  if (p < 0.78) {
+    final u = _shuffleClamp01((p - 0.455) / 0.325);
+    final target = _shuffleFanPose(i, w, h, cw, sx: 1.07, sy: 1.04, tilt: 1.20, mirrored: true);
+    final ring = _shuffleRingPose(i, u, w, h);
+    final blend = Curves.easeInOutCubic.transform(_shuffleClamp01(u / 0.22));
+    return _ShufflePose(
+      x: _shuffleLerp(target.x, ring.x, blend),
+      y: _shuffleLerp(target.y, ring.y, blend),
+      rotZ: _shuffleLerp(target.rotZ, ring.rotZ, blend),
+      rotY: _shuffleLerp(side * math.pi * 2, ring.rotY, blend),
+      rotX: ring.rotX * blend,
+      scale: _shuffleLerp(1.0, ring.scale, blend),
+      depth: _shuffleLerp(i * 0.01, ring.depth, blend),
+      glow: ring.glow * blend,
+    );
+  }
+
+  // ④ 收拢成牌摞：漩涡向中心坍缩，层层叠起并有一瞬间的放大回弹。
+  if (p < 0.945) {
+    final d = _shuffleClamp01((p - 0.78) / 0.165);
+    final de = Curves.easeInOutCubic.transform(d);
+    final ring = _shuffleRingPose(i, 1, w, h);
+    final deckX = (i - 4.5) * cw * 0.012;
+    final deckY = (i - 4.5) * ch * 0.006;
+    final deckRot = (i - 4.5) * 0.022;
+    final twoPi = math.pi * 2;
+    final startRot = ring.rotZ - ((ring.rotZ - deckRot) / twoPi).roundToDouble() * twoPi;
+    final arc = math.sin(math.pi * d);
+    return _ShufflePose(
+      x: _shuffleLerp(ring.x, deckX, de),
+      y: _shuffleLerp(ring.y, deckY, de) + arc * math.sin(_shuffleRingAngle(i, 1)) * h * 0.02,
+      rotZ: _shuffleLerp(startRot, deckRot, de),
+      rotY: ring.rotY * (1 - de),
+      rotX: ring.rotX * (1 - de),
+      scale: _shuffleLerp(ring.scale, 1.02, de) + 0.06 * arc,
+      depth: _shuffleLerp(ring.depth, i * 0.02, de),
+      glow: (1 - de) * ring.glow + arc * 0.8,
+    );
+  }
+
+  // ⑤ 定格：牌摞轻微回落。
+  final settle = Curves.easeOutCubic.transform(_shuffleClamp01((p - 0.945) / 0.055));
+  return _ShufflePose(
+    x: (i - 4.5) * cw * 0.012,
+    y: (i - 4.5) * ch * 0.006,
+    rotZ: (i - 4.5) * 0.022,
+    rotY: 0,
+    rotX: 0,
+    scale: 1.02 - 0.02 * settle,
+    depth: i * 0.02,
+    glow: (1 - settle) * 0.8,
+  );
+}
+
+class _ShuffleAuraPainter extends CustomPainter {
+  const _ShuffleAuraPainter({required this.p});
+
+  final double p;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final center = Offset(w / 2, h / 2);
+    final enter = Curves.easeOutCubic.transform(_shuffleClamp01((p - 0.06) / 0.20));
+    final exit = 1 - Curves.easeInCubic.transform(_shuffleClamp01((p - 0.94) / 0.06));
+    final aura = enter * exit;
+    if (aura <= 0.001) return;
+
+    final pulse = 0.5 + 0.5 * math.sin(p * math.pi * 4 - math.pi / 2);
+    final collapseT = _shuffleClamp01((p - 0.78) / 0.22);
+    final collapse = math.sin(math.pi * collapseT) * math.sin(math.pi * collapseT);
+    final radius = math.min(w, h) * (0.50 + 0.10 * pulse);
+    final glowPaint = Paint()
+      ..shader = RadialGradient(colors: [
+        Color.fromRGBO(255, 255, 255, ((0.10 + 0.06 * pulse + 0.16 * collapse) * aura).clamp(0.0, 1.0)),
+        const Color.fromRGBO(255, 255, 255, 0),
+      ]).createShader(Rect.fromCircle(center: center, radius: radius));
+    canvas.drawCircle(center, radius, glowPaint);
+
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+
+    final ringPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.1
+      ..color = Colors.white.withValues(alpha: (0.16 * aura).clamp(0.0, 1.0));
+    final rect1 = Rect.fromCenter(center: Offset.zero, width: w * 0.66, height: h * 0.60);
+    canvas.save();
+    canvas.rotate(p * math.pi * 2 * 0.9);
+    canvas.drawArc(rect1, 0.1, math.pi * 1.15, false, ringPaint);
+    canvas.drawArc(rect1, math.pi + 0.1, math.pi * 0.55, false, ringPaint);
+    canvas.restore();
+
+    final ringPaint2 = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.8
+      ..color = Colors.white.withValues(alpha: (0.10 * aura).clamp(0.0, 1.0));
+    final rect2 = Rect.fromCenter(center: Offset.zero, width: w * 0.52, height: h * 0.74);
+    canvas.save();
+    canvas.rotate(-p * math.pi * 2 * 1.3);
+    canvas.drawArc(rect2, 0.6, math.pi * 0.8, false, ringPaint2);
+    canvas.drawArc(rect2, math.pi + 0.6, math.pi * 0.5, false, ringPaint2);
+    canvas.restore();
+
+    final dotPaint = Paint();
+    for (var k = 0; k < 10; k++) {
+      final a = p * math.pi * 2 * 1.4 + k * math.pi * 2 / 10;
+      final sp = Offset(math.cos(a) * w * 0.36, math.sin(a) * h * 0.33);
+      final twinkle = 0.5 + 0.5 * math.sin(p * math.pi * 8 + k * 1.7);
+      dotPaint.color = Colors.white.withValues(alpha: ((0.10 + 0.22 * twinkle) * aura).clamp(0.0, 1.0));
+      canvas.drawCircle(sp, 1.2 + 1.6 * twinkle, dotPaint);
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _ShuffleAuraPainter oldDelegate) => oldDelegate.p != p;
+}
+
 class _ShuffleDeck extends StatelessWidget {
   const _ShuffleDeck({required this.animation});
 
@@ -3615,44 +3904,54 @@ class _ShuffleDeck extends StatelessWidget {
     return AnimatedBuilder(
       animation: animation,
       builder: (context, _) {
-        final t = animation.value.clamp(0.0, 1.0);
-        const passes = 3;
-        final passPos = (t * passes) % 1.0;
-        final passIndex = (t * passes).floor();
-        final env = math.sin(math.pi * passPos);
+        final t = animation.value.clamp(0.0, 1.0).toDouble();
         return LayoutBuilder(builder: (context, constraints) {
           final w = constraints.maxWidth;
-          final cardW = (w * 0.30).clamp(46.0, 64.0).toDouble();
+          final h = constraints.maxHeight;
+          final cardW = math.min(math.min(w * 0.48, h * 0.30), 230.0).clamp(100.0, 230.0).toDouble();
           final cardH = cardW / kCardBackAspect;
+          final poses = [for (var i = 0; i < 10; i++) _shufflePoseAt(i, t, w, h, cardW, cardH)];
+          final order = List<int>.generate(10, (i) => i)..sort((a, b) => poses[a].depth.compareTo(poses[b].depth));
           return Stack(
             alignment: Alignment.center,
+            clipBehavior: Clip.none,
             children: [
-              for (var i = 0; i < 7; i++)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(painter: _ShuffleAuraPainter(p: t)),
+                ),
+              ),
+              for (final idx in order)
                 Builder(builder: (_) {
-                  final split = i < 4 ? -1.0 : 1.0;
-                  final lane = (i < 4 ? i : i - 4) - 1.5;
-                  final dir = passIndex.isEven ? 1.0 : -1.0;
-                  final restX = (i - 3) * cardW * 0.055;
-                  final restY = -i * cardH * 0.012;
-                  final arcX = split * dir * env * cardW * (0.62 + 0.07 * lane.abs());
-                  final arcY = -env * (1 - lane.abs() / 3.2) * cardH * 0.16 +
-                      math.sin(passPos * math.pi * 2 + i * 0.9) * cardH * 0.055 * env;
-                  final rot = split * dir * env * (0.28 + 0.025 * lane.abs()) +
-                      math.sin(passPos * math.pi * 2 + i * 0.65) * 0.045 * env;
+                  final pose = poses[idx];
+                  final matrix = Matrix4.identity()
+                    ..setEntry(3, 2, 0.0012)
+                    ..rotateZ(pose.rotZ)
+                    ..rotateY(pose.rotY)
+                    ..rotateX(pose.rotX)
+                    ..multiply(Matrix4.diagonal3Values(pose.scale, pose.scale, 1.0));
                   return Transform.translate(
-                    offset: Offset(restX + arcX, restY + arcY),
-                    child: Transform.rotate(
-                      angle: rot,
+                    offset: Offset(pose.x, pose.y),
+                    child: Transform(
+                      alignment: Alignment.center,
+                      transform: matrix,
                       child: Container(
                         width: cardW,
                         height: cardH,
                         decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: const Color(0x40FFFFFF), width: 0.7),
-                          boxShadow: const [BoxShadow(color: Color(0x99000000), blurRadius: 12, offset: Offset(0, 5))],
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: const Color(0x40FFFFFF), width: 0.9),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Color.fromRGBO(255, 255, 255, (0.12 * pose.glow).clamp(0.0, 1.0)),
+                              blurRadius: 34,
+                              spreadRadius: 2,
+                            ),
+                            const BoxShadow(color: Color(0x99000000), blurRadius: 22, offset: Offset(0, 10)),
+                          ],
                         ),
                         child: ClipRRect(
-                          borderRadius: BorderRadius.circular(7),
+                          borderRadius: BorderRadius.circular(13),
                           child: Image.asset('assets/cards/back.webp', fit: BoxFit.cover),
                         ),
                       ),
