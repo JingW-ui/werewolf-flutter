@@ -40,13 +40,13 @@ class WwStorage {
     await prefs.remove('${_hostKey}_token');
   }
 
-  /// 自动播报开关（默认开启）
+  /// 自动播报开关（默认关闭，由上帝手动点击「播报」）
   static Future<bool> loadAutoNarrate() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      return prefs.getString(_autoNarrKey) != '0';
+      return prefs.getString(_autoNarrKey) == '1';
     } catch (_) {
-      return true;
+      return false;
     }
   }
 

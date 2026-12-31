@@ -111,48 +111,69 @@ class AppButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final enabled = onTap != null && !loading;
-    final bg = switch (kind) {
-      AppButtonKind.primary => enabled ? AppColors.white : AppColors.surface3,
-      AppButtonKind.secondary => enabled ? AppColors.surface2 : AppColors.surface,
-      AppButtonKind.ghost => Colors.transparent,
-    };
     final fg = switch (kind) {
-      AppButtonKind.primary => enabled ? AppColors.black : AppColors.muted,
+      AppButtonKind.primary => enabled ? AppColors.white : AppColors.muted,
       AppButtonKind.secondary => enabled ? AppColors.white : AppColors.muted,
       AppButtonKind.ghost => enabled ? AppColors.white : AppColors.muted,
     };
+    final borderColor = !enabled
+        ? AppColors.line
+        : (kind == AppButtonKind.primary ? const Color(0x55FFFFFF) : AppColors.line);
+    final gradient = !enabled
+        ? null
+        : switch (kind) {
+            AppButtonKind.primary => const LinearGradient(
+                colors: [Color(0xFF2C2C2C), Color(0xFF171717)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+            AppButtonKind.secondary => const LinearGradient(
+                colors: [Color(0xFF1E1E1E), Color(0xFF151515)],
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+              ),
+            AppButtonKind.ghost => null,
+          };
 
     final child = Material(
-      color: bg,
+      color: Colors.transparent,
       borderRadius: BorderRadius.circular(16),
       clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: enabled ? onTap : null,
-        child: SizedBox(
-          height: height,
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: loading
-                ? SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: fg),
-                  )
-                : Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (leading != null) ...[leading!, const SizedBox(width: 8)],
-                      Flexible(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: fg, fontSize: fontSize, fontWeight: FontWeight.w700, letterSpacing: 0.5),
-                        ),
+      child: Ink(
+        decoration: BoxDecoration(
+          color: enabled ? (kind == AppButtonKind.ghost ? Colors.transparent : null) : AppColors.surface3,
+          gradient: gradient,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: borderColor),
+        ),
+        child: InkWell(
+          onTap: enabled ? onTap : null,
+          child: SizedBox(
+            height: height,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: loading
+                    ? SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: fg),
+                      )
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (leading != null) ...[leading!, const SizedBox(width: 8)],
+                          Flexible(
+                            child: Text(
+                              label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: fg, fontSize: fontSize, fontWeight: FontWeight.w700, letterSpacing: 0.5),
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+              ),
             ),
           ),
         ),

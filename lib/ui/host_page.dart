@@ -85,7 +85,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
 
   bool _narrating = false;
   int _narrToken = 0;
-  bool _autoNarrate = true;
+  bool _autoNarrate = false;
   bool _wakeOn = false;
   bool _wakeBroken = false;
   bool _leaving = false;
@@ -101,7 +101,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _shuffleController = AnimationController(vsync: this, duration: const Duration(milliseconds: 1800));
+    _shuffleController = AnimationController(vsync: this, duration: const Duration(milliseconds: 2800));
     _loadAutoNarrate();
     _restoreSavedHost();
   }
@@ -719,7 +719,12 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
       return items;
     }
     if (st.narr.isEmpty) return const [];
-    return [AudioItem.narr(st.narr)];
+    final items = <AudioItem>[AudioItem.narr(st.narr)];
+    if (st.actionNarr.isNotEmpty) {
+      items.add(const AudioItem.wait(220));
+      items.add(AudioItem.narr(st.actionNarr));
+    }
+    return items;
   }
 
   Future<void> _startStepNarration(CueStep st) async {
@@ -2054,11 +2059,11 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                         if (_shuffling) ...[
                           const SizedBox(height: 10),
                           SizedBox(
-                            width: qrSize * 1.35,
-                            height: qrSize * 1.2,
+                            width: qrSize * 1.6,
+                            height: qrSize * 1.22,
                             child: _ShuffleDeck(animation: _shuffleController),
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 6),
                           const Text('牌堆洗牌中…', style: TextStyle(color: AppColors.gray, fontSize: 13, fontWeight: FontWeight.w600)),
                         ] else if (!qrCollapsed) ...[
                           const SizedBox(height: 10),
@@ -2249,6 +2254,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                             textAlign: TextAlign.center,
                             style: TextStyle(color: AppColors.gray, fontSize: 12, fontWeight: FontWeight.w600),
                           ),
+                          const SizedBox(height: 4),
+                          TextAction('重新洗牌', onTap: _playShuffle, fontSize: 13),
                         ],
                       ],
                     ),
@@ -2418,17 +2425,35 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                             children: [
                               AnimatedSwitcher(
                                 duration: const Duration(milliseconds: 180),
-                                child: Text(
-                                  st.text,
+                                child: Column(
                                   key: ValueKey('$round-${pos.idx}-${st.text}-p'),
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: AppColors.white,
-                                    fontSize: cueSize,
-                                    fontWeight: FontWeight.w800,
-                                    height: 1.25,
-                                    letterSpacing: 1.2,
-                                  ),
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      st.text,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: AppColors.white,
+                                        fontSize: cueSize,
+                                        fontWeight: FontWeight.w800,
+                                        height: 1.25,
+                                        letterSpacing: 1.2,
+                                      ),
+                                    ),
+                                    if (st.sub.isNotEmpty) ...[
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        st.sub,
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          color: AppColors.gray,
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w500,
+                                          height: 1.45,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
                               ),
                               const SizedBox(height: 12),
@@ -2461,17 +2486,43 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                                 child: child,
                               ),
                             ),
-                            child: Text(
-                              st.text,
+                            child: Column(
                               key: ValueKey('$round-${pos.idx}-${st.text}'),
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: AppColors.white,
-                                fontSize: cueSize,
-                                fontWeight: FontWeight.w800,
-                                height: 1.25,
-                                letterSpacing: 1.5,
-                              ),
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  st.text,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: AppColors.white,
+                                    fontSize: cueSize,
+                                    fontWeight: FontWeight.w800,
+                                    height: 1.25,
+                                    letterSpacing: 1.5,
+                                  ),
+                                ),
+                                if (st.sub.isNotEmpty) ...[
+                                  const SizedBox(height: 18),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.surface,
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(color: AppColors.line),
+                                    ),
+                                    child: Text(
+                                      st.sub,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: AppColors.gray,
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w600,
+                                        height: 1.45,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
                         ),
@@ -3176,22 +3227,23 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
     final muted = _audio.muted;
     return Center(
       child: SizedBox(
-        width: 176,
+        width: 124,
         child: Material(
-          color: muted ? AppColors.white : AppColors.surface,
-          borderRadius: BorderRadius.circular(13),
+          color: muted ? AppColors.surface2 : AppColors.surface,
+          shape: StadiumBorder(side: BorderSide(color: muted ? const Color(0x66FFFFFF) : AppColors.line)),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: () => _onAmbientTap('mute'),
             child: SizedBox(
-              height: 42,
+              height: 38,
               child: Center(
                 child: Text(
                   muted ? '已静音' : '静音',
                   style: TextStyle(
-                    color: muted ? AppColors.black : AppColors.gray,
-                    fontSize: 13,
+                    color: muted ? AppColors.white : AppColors.gray,
+                    fontSize: 12,
                     fontWeight: muted ? FontWeight.w700 : FontWeight.w600,
+                    letterSpacing: 0.6,
                   ),
                 ),
               ),
@@ -3347,44 +3399,44 @@ class _ShuffleDeck extends StatelessWidget {
       animation: animation,
       builder: (context, _) {
         final t = animation.value.clamp(0.0, 1.0);
-        final env = math.sin(math.pi * t);
+        const passes = 3;
+        final passPos = (t * passes) % 1.0;
+        final passIndex = (t * passes).floor();
+        final env = math.sin(math.pi * passPos);
         return LayoutBuilder(builder: (context, constraints) {
           final w = constraints.maxWidth;
-          final cardW = (w * 0.30).clamp(34.0, 54.0).toDouble();
-          final cardH = cardW * 1.46;
+          final cardW = (w * 0.30).clamp(46.0, 64.0).toDouble();
+          final cardH = cardW / kCardBackAspect;
           return Stack(
             alignment: Alignment.center,
             children: [
-              for (var i = 0; i < 5; i++)
+              for (var i = 0; i < 7; i++)
                 Builder(builder: (_) {
-                  final phase = i - 2;
-                  final dx = phase * cardW * 0.34 * (0.35 + 0.65 * env) +
-                      math.sin(t * math.pi * 4.2 + i * 1.35) * cardW * 0.62 * env;
-                  final dy = (i.isEven ? -1.0 : 1.0) * cardH * 0.20 * env * math.sin(t * math.pi * 2.4 + i * 0.9);
-                  final rot = math.sin(t * math.pi * 3.2 + i * 1.15) * 0.38 * env + phase * 0.045;
+                  final split = i < 4 ? -1.0 : 1.0;
+                  final lane = (i < 4 ? i : i - 4) - 1.5;
+                  final dir = passIndex.isEven ? 1.0 : -1.0;
+                  final restX = (i - 3) * cardW * 0.055;
+                  final restY = -i * cardH * 0.012;
+                  final arcX = split * dir * env * cardW * (0.62 + 0.07 * lane.abs());
+                  final arcY = -env * (1 - lane.abs() / 3.2) * cardH * 0.16 +
+                      math.sin(passPos * math.pi * 2 + i * 0.9) * cardH * 0.055 * env;
+                  final rot = split * dir * env * (0.28 + 0.025 * lane.abs()) +
+                      math.sin(passPos * math.pi * 2 + i * 0.65) * 0.045 * env;
                   return Transform.translate(
-                    offset: Offset(dx, dy),
+                    offset: Offset(restX + arcX, restY + arcY),
                     child: Transform.rotate(
                       angle: rot,
                       child: Container(
                         width: cardW,
                         height: cardH,
                         decoration: BoxDecoration(
-                          color: AppColors.surface2,
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: const Color(0x88B3B3B3), width: 1.2),
-                          boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 10, offset: Offset(0, 4))],
+                          border: Border.all(color: const Color(0x40FFFFFF), width: 0.7),
+                          boxShadow: const [BoxShadow(color: Color(0x99000000), blurRadius: 12, offset: Offset(0, 5))],
                         ),
-                        child: Center(
-                          child: Text(
-                            '?',
-                            style: TextStyle(
-                              color: AppColors.gray,
-                              fontSize: cardW * 0.42,
-                              fontWeight: FontWeight.w800,
-                              height: 1,
-                            ),
-                          ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(7),
+                          child: Image.asset('assets/cards/back.webp', fit: BoxFit.cover),
                         ),
                       ),
                     ),

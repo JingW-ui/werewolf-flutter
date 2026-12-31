@@ -236,6 +236,8 @@ class CueStep {
     this.narr = '',
     this.role,
     this.action,
+    this.sub = '',
+    this.actionNarr = '',
   });
 
   final String key;
@@ -246,6 +248,55 @@ class CueStep {
 
   /// 需要上帝操作的步骤类型：guard / wolf / wolf_child / seer / witch / knight。
   final String? action;
+
+  /// 主提词下方的动作说明（如“请选择你要刀的玩家”）。
+  final String sub;
+
+  /// 主旁白之后继续播放的动作口令音频名。
+  final String actionNarr;
+}
+
+/// 角色睁眼后的动作提示：主提词只念一句，动作指令作为第二句一起显示和播报。
+String cueActionHint(String? action) {
+  switch (action) {
+    case 'wolf':
+      return '请选择你要刀的玩家';
+    case 'wolf_child':
+      return '请选择一名玩家作为你的榜样';
+    case 'seer':
+      return '请选择你要查验的玩家或对象';
+    case 'witch':
+      return '请选择是否使用解药或毒药';
+    case 'guard':
+      return '请选择今晚你要守护的玩家';
+    case 'knight':
+      return '可选择是否发动决斗，并指定一名玩家';
+    case 'speak':
+      return '按顺序依次发言，说明你的判断和怀疑';
+    case 'vote':
+      return '所有存活玩家同时投票，放逐一名玩家';
+    default:
+      return '';
+  }
+}
+
+String cueActionNarr(String? action) {
+  switch (action) {
+    case 'wolf':
+      return 'wolf_action';
+    case 'wolf_child':
+      return 'wolf_child_action';
+    case 'seer':
+      return 'seer_action';
+    case 'witch':
+      return 'witch_action';
+    case 'guard':
+      return 'guard_action';
+    case 'knight':
+      return 'knight_action';
+    default:
+      return '';
+  }
 }
 
 List<CueStep> buildSteps(Map<String, int> counts) {
@@ -253,17 +304,49 @@ List<CueStep> buildSteps(Map<String, int> counts) {
     const CueStep(key: 'night_close', text: '天黑请闭眼', narr: 'night_close', phase: 'night'),
   ];
   for (final s in nightSteps(counts)) {
-    steps.add(CueStep(key: 'open:${s.role}', role: s.role, text: '${s.label}请睁眼', narr: s.open, phase: 'night'));
+    final action = s.role == 'werewolf'
+        ? 'wolf'
+        : (s.role == 'wolf_child'
+            ? 'wolf_child'
+            : (s.role == 'seer'
+                ? 'seer'
+                : (s.role == 'witch' ? 'witch' : 'guard')));
+    steps.add(CueStep(
+      key: 'open:${s.role}',
+      role: s.role,
+      action: action,
+      text: '${s.label}请睁眼',
+      sub: cueActionHint(action),
+      narr: s.open,
+      actionNarr: cueActionNarr(action),
+      phase: 'night',
+    ));
     steps.add(CueStep(key: 'close:${s.role}', role: s.role, text: '${s.label}请闭眼', narr: s.close, phase: 'night'));
   }
   steps.addAll(const [
     CueStep(key: 'day_break', text: '天亮了', narr: 'day_break', phase: 'day'),
-    CueStep(key: 'speak', text: '请发言', narr: 'speak', phase: 'day'),
+    CueStep(key: 'speak', action: 'speak', text: '请发言', sub: '按顺序依次发言，说明你的判断和怀疑', narr: 'speak', phase: 'day'),
   ]);
   if ((counts['knight'] ?? 0) > 0) {
-    steps.add(const CueStep(key: 'knight_duel', role: 'knight', text: '骑士可发动决斗', narr: 'knight_duel', phase: 'day'));
+    steps.add(const CueStep(
+      key: 'knight_duel',
+      role: 'knight',
+      action: 'knight',
+      text: '骑士可发动决斗',
+      sub: '可选择是否发动决斗，并指定一名玩家',
+      narr: 'knight_duel',
+      actionNarr: 'knight_action',
+      phase: 'day',
+    ));
   }
-  steps.add(const CueStep(key: 'vote', text: '请投票', narr: 'vote', phase: 'day'));
+  steps.add(const CueStep(
+    key: 'vote',
+    action: 'vote',
+    text: '请投票',
+    sub: '所有存活玩家同时投票，放逐一名玩家',
+    narr: 'vote',
+    phase: 'day',
+  ));
   return steps;
 }
 

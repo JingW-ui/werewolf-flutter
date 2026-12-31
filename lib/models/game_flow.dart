@@ -409,7 +409,16 @@ List<CueStep> buildFlowSteps(Map<String, int> counts, GameState g, List<FlowPlay
       : const ['wolf', 'wolf_child', 'witch', 'seer', 'guard'];
 
   void addRole(String role, String openKey, String closeKey, String action, String label) {
-    steps.add(CueStep(key: 'open:$role', role: role, action: action, text: '$label请睁眼', narr: openKey, phase: 'night'));
+    steps.add(CueStep(
+      key: 'open:$role',
+      role: role,
+      action: action,
+      text: '$label请睁眼',
+      sub: cueActionHint(action),
+      narr: openKey,
+      actionNarr: cueActionNarr(action),
+      phase: 'night',
+    ));
     steps.add(CueStep(key: 'close:$role', role: role, text: '$label请闭眼', narr: closeKey, phase: 'night'));
   }
 
@@ -435,18 +444,34 @@ List<CueStep> buildFlowSteps(Map<String, int> counts, GameState g, List<FlowPlay
 
   steps.add(const CueStep(key: 'day_break', text: '天亮了', narr: 'day_break', phase: 'day'));
   // 天亮结算与昨晚结果合并为同一屏，由天亮面板展示并在播报时连读
-  steps.add(const CueStep(key: 'speak', text: '请发言', narr: 'speak', phase: 'day'));
+  steps.add(const CueStep(
+    key: 'speak',
+    action: 'speak',
+    text: '请发言',
+    sub: '按顺序依次发言，说明你的判断和怀疑',
+    narr: 'speak',
+    phase: 'day',
+  ));
   if ((counts['knight'] ?? 0) > 0) {
     steps.add(const CueStep(
       key: 'knight_duel',
       role: 'knight',
       action: 'knight',
       text: '骑士可发动决斗',
+      sub: '可选择是否发动决斗，并指定一名玩家',
       narr: 'knight_duel',
+      actionNarr: 'knight_action',
       phase: 'day',
     ));
   }
-  steps.add(const CueStep(key: 'vote', text: '请投票', narr: 'vote', phase: 'day'));
+  steps.add(const CueStep(
+    key: 'vote',
+    action: 'vote',
+    text: '请投票',
+    sub: '所有存活玩家同时投票，放逐一名玩家',
+    narr: 'vote',
+    phase: 'day',
+  ));
   return steps;
 }
 
