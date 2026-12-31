@@ -53,7 +53,6 @@ class LandingPage extends StatelessWidget {
                             const SizedBox(height: 12),
                             AppButton(
                               label: '我是玩家',
-                              kind: AppButtonKind.secondary,
                               onTap: () => Navigator.of(context).push(
                                 MaterialPageRoute<void>(builder: (_) => const PlayerPage()),
                               ),

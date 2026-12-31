@@ -3615,7 +3615,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                     Expanded(
                       child: AppButton(
                         label: '回到大厅',
-                        kind: AppButtonKind.ghost,
+                        kind: AppButtonKind.secondary,
                         onTap: _doReset,
                       ),
                     ),
