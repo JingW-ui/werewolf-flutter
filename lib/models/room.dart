@@ -98,6 +98,22 @@ class RoomSettings {
   }
 }
 
+class ShuffleCheer {
+  const ShuffleCheer({required this.id, required this.seat, required this.name, required this.at});
+
+  final int id;
+  final int seat;
+  final String name;
+  final int at;
+
+  factory ShuffleCheer.fromJson(Map<String, dynamic> j) => ShuffleCheer(
+        id: asInt(j['id']),
+        seat: asInt(j['seat']),
+        name: asStr(j['name']),
+        at: asInt(j['at']),
+      );
+}
+
 class GodRoom {
   GodRoom({
     required this.roomId,
@@ -116,6 +132,7 @@ class GodRoom {
     required this.updatedAt,
     required this.players,
     this.game,
+    this.shuffleCheer,
   });
 
   String roomId;
@@ -130,6 +147,7 @@ class GodRoom {
   RoomSettings settings;
   BoardData? board;
   GameState? game;
+  ShuffleCheer? shuffleCheer;
   int? playedAt;
   int createdAt;
   int updatedAt;
@@ -160,6 +178,7 @@ class GodRoom {
       settings: RoomSettings.fromJson(j['settings']),
       board: board is Map ? BoardData.fromJson(Map<String, dynamic>.from(board)) : null,
       game: j['game'] is Map ? GameState.fromJson(j['game'], counts) : null,
+      shuffleCheer: j['shuffleCheer'] is Map ? ShuffleCheer.fromJson(Map<String, dynamic>.from(j['shuffleCheer'])) : null,
       playedAt: asNullableInt(j['playedAt']),
       createdAt: asInt(j['createdAt']),
       updatedAt: asInt(j['updatedAt']),

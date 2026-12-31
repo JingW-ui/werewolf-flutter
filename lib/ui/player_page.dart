@@ -46,7 +46,7 @@ class PlayerPage extends StatefulWidget {
   State<PlayerPage> createState() => _PlayerPageState();
 }
 
-class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, WidgetsBindingObserver {
   final WwApi _api = const WwApi();
   final AudioService _audio = AudioService();
   final TextEditingController _roomController = TextEditingController();
@@ -57,6 +57,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   final ValueNotifier<_WaitRosterData> _rosterNotifier = ValueNotifier(const _WaitRosterData(players: [], seat: 0, count: 0, maxPlayers: 20));
 
   late final AnimationController _flipController;
+  late final AnimationController _shuffleController;
+  bool _helpShuffleBusy = false;
 
   String _roomId = '';
   String _token = '';
@@ -101,6 +103,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _flipController = AnimationController(vsync: this, duration: const Duration(milliseconds: 260));
+    _shuffleController = AnimationController(vsync: this, duration: const Duration(milliseconds: 1300));
     unawaited(_init());
   }
 
@@ -111,6 +114,7 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     _pollTimer?.cancel();
     _autoTimer?.cancel();
     _flipController.dispose();
+    _shuffleController.dispose();
     _roomController.dispose();
     _nameController.dispose();
     _roomFocus.dispose();
@@ -180,6 +184,14 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
   Future<void> _tryRejoin() async {
     final j = await _api.join(_roomId, _name, token: _token);
     if (!mounted || _disposed) return;
+    // 上帝重开房间后旧房间返回 room_moved：冷启动重连也要自动跟到最新房间
+    if (j['error'] == 'room_moved' && j['roomId'] != null) {
+      final moved = normRoom(asStr(j['roomId']));
+      if (moved.length == 4 && moved != _roomId) {
+        await _followMovedRoom(moved);
+        return;
+      }
+    }
     if (j['ok'] == true && (j['you'] == 'god' || j['god'] == true)) {
       if (j['playerToken'] != null) _token = asStr(j['playerToken']);
       _restoring = false;
@@ -273,6 +285,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
       _lastDead = false;
       _flipped = false;
       _flipController.value = 0;
+      _shuffleController.stop();
+      _shuffleController.value = 0;
       _setState(() {
         _joining = false;
         _entered = true;
@@ -352,6 +366,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     _autoTimer?.cancel();
     _autoTimer = null;
     _flipController.value = 0;
+    _shuffleController.stop();
+    _shuffleController.value = 0;
     _setState(() {
       _roomId = newRoom;
       _roomController.text = newRoom;
@@ -565,6 +581,8 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     _lastDead = false;
     _flipped = false;
     _flipController.value = 0;
+    _shuffleController.stop();
+    _shuffleController.value = 0;
     _setState(() {
       _roomSwitching = false;
       _roomId = newRoom;
@@ -1106,35 +1124,79 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
     );
   }
 
+  Future<void> _helpShuffle() async {
+    if (_helpShuffleBusy || _roomId.isEmpty || _token.isEmpty) return;
+    final st = _state;
+    if (st != null && st.status != 'lobby') return;
+    _setState(() => _helpShuffleBusy = true);
+    HapticFeedback.mediumImpact();
+    _shuffleController.stop();
+    _shuffleController.value = 0;
+    unawaited(_shuffleController.forward(from: 0));
+    final epoch = _roomEpoch;
+    final roomId = _roomId;
+    final token = _token;
+    unawaited(() async {
+      final j = await _api.action(roomId, token, 'cheerShuffle');
+      if (!mounted || _disposed || epoch != _roomEpoch) return;
+      if (j['ok'] == true) {
+        showAppToast(
+          context,
+          j['throttled'] == true ? '洗得飞快！上帝正在手忙脚乱' : '帮上帝洗了一把牌，手气 +1',
+          ms: 1800,
+        );
+      } else if (j['error'] == 'not_lobby') {
+        showAppToast(context, '上帝已经发牌啦', ms: 1800);
+      }
+    }());
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    if (!mounted || _disposed) return;
+    _setState(() => _helpShuffleBusy = false);
+  }
+
   Widget _waitDeck(double cardW, int count) {
     final n = count < 1 ? 1 : count;
     final cardH = cardW * 1.5;
     final spread = n <= 1 ? 0.0 : math.min(0.34, 0.05 + 0.026 * (n - 1));
-    final cards = <MapEntry<double, Widget>>[];
-    for (var i = 0; i < n; i++) {
-      final t = n == 1 ? 0.0 : (i / (n - 1)) * 2 - 1;
-      final angle = t * spread;
-      final dx = t * cardW * 0.10;
-      final dy = t * t * cardH * 0.05;
-      final opacity = 0.78 + 0.22 * (1 - t.abs());
-      final card = Transform.translate(
-        offset: Offset(dx, dy),
-        child: Transform.rotate(
-          angle: angle,
-          child: _waitCardBack(opacity: opacity, width: cardW, height: cardH),
-        ),
-      );
-      cards.add(MapEntry(t.abs(), card));
-    }
-    cards.sort((a, b) => b.key.compareTo(a.key));
-    return SizedBox(
-      width: cardW,
-      height: cardH,
-      child: Stack(
-        alignment: Alignment.center,
-        clipBehavior: Clip.none,
-        children: [for (final card in cards) card.value],
-      ),
+    return AnimatedBuilder(
+      animation: _shuffleController,
+      builder: (context, _) {
+        final p = _shuffleController.value;
+        final active = p > 0 && p < 1;
+        final arc = active ? math.sin(p * math.pi) : 0.0;
+        final cards = <MapEntry<double, Widget>>[];
+        for (var i = 0; i < n; i++) {
+          final t = n == 1 ? 0.0 : (i / (n - 1)) * 2 - 1;
+          final wave = math.sin(p * math.pi * 4 + i * 0.85);
+          final swing = math.sin(p * math.pi * 2 + i * 0.55);
+          final angle = t * spread + (active ? wave * arc * 0.26 : 0);
+          final dx = t * cardW * 0.10 + (active ? swing * arc * cardW * 0.075 : 0);
+          final dy = t * t * cardH * 0.05 - (active ? arc * cardH * (0.03 + 0.055 * ((i % 3) / 2)) : 0);
+          final scale = active ? 1 + 0.05 * wave * arc : 1.0;
+          final opacity = 0.78 + 0.22 * (1 - t.abs());
+          final card = Transform.translate(
+            offset: Offset(dx, dy),
+            child: Transform.scale(
+              scale: scale,
+              child: Transform.rotate(
+                angle: angle,
+                child: _waitCardBack(opacity: opacity, width: cardW, height: cardH),
+              ),
+            ),
+          );
+          cards.add(MapEntry(t.abs(), card));
+        }
+        cards.sort((a, b) => b.key.compareTo(a.key));
+        return SizedBox(
+          width: cardW,
+          height: cardH,
+          child: Stack(
+            alignment: Alignment.center,
+            clipBehavior: Clip.none,
+            children: [for (final card in cards) card.value],
+          ),
+        );
+      },
     );
   }
 
@@ -1165,6 +1227,47 @@ class _PlayerPageState extends State<PlayerPage> with SingleTickerProviderStateM
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (st == null || st.status == 'lobby') ...[
+                Center(
+                  child: Semantics(
+                    button: true,
+                    label: '帮上帝洗牌',
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _helpShuffleBusy ? null : _helpShuffle,
+                      child: AnimatedOpacity(
+                        duration: const Duration(milliseconds: 180),
+                        opacity: _helpShuffleBusy ? 0.55 : 1,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface2,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: AppColors.line),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.shuffle_rounded, size: 15, color: AppColors.white),
+                              SizedBox(width: 6),
+                              Text(
+                                '帮上帝洗牌',
+                                style: TextStyle(
+                                  color: AppColors.white,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.3,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               Row(
                 children: [
                   Container(
