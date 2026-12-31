@@ -6011,8 +6011,14 @@ class _LobbyStartButton extends StatelessWidget {
             : const [],
       ),
       child: Material(
-        color: enabled ? AppColors.white : AppColors.surface2,
-        borderRadius: BorderRadius.circular(18),
+        color: enabled ? AppColors.black : AppColors.surface2,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(
+            color: enabled ? const Color(0x80FFFFFF) : AppBtn.borderWeak,
+            width: 1,
+          ),
+        ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
@@ -6022,7 +6028,7 @@ class _LobbyStartButton extends StatelessWidget {
               child: Text(
                 label,
                 style: TextStyle(
-                  color: enabled ? AppColors.black : AppColors.muted,
+                  color: enabled ? AppColors.white : AppColors.muted,
                   fontSize: 17,
                   fontWeight: FontWeight.w800,
                   letterSpacing: 1.5,
