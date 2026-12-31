@@ -14,6 +14,7 @@ import '../services/audio_service.dart';
 import '../services/storage.dart';
 import '../theme.dart';
 import 'host_page.dart';
+import 'shuffle_deck.dart';
 import 'widgets.dart';
 
 const ColorFilter _kGrayscale = ColorFilter.matrix(<double>[
@@ -59,6 +60,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
   late final AnimationController _flipController;
   late final AnimationController _shuffleController;
   bool _helpShuffleBusy = false;
+  int _shuffleVariant = 0;
 
   String _roomId = '';
   String _token = '';
@@ -103,7 +105,7 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _flipController = AnimationController(vsync: this, duration: const Duration(milliseconds: 260));
-    _shuffleController = AnimationController(vsync: this, duration: const Duration(milliseconds: 1300));
+    _shuffleController = AnimationController(vsync: this, duration: const Duration(milliseconds: 2800));
     unawaited(_init());
   }
 
@@ -1122,26 +1124,39 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
     if (st != null && st.status != 'lobby') return;
     _setState(() => _helpShuffleBusy = true);
     HapticFeedback.mediumImpact();
-    _shuffleController.stop();
-    _shuffleController.value = 0;
-    unawaited(_shuffleController.forward(from: 0));
     final epoch = _roomEpoch;
     final roomId = _roomId;
     final token = _token;
-    unawaited(() async {
-      final j = await _api.action(roomId, token, 'cheerShuffle');
-      if (!mounted || _disposed || epoch != _roomEpoch) return;
-      if (j['ok'] == true) {
-        showAppToast(
-          context,
-          j['throttled'] == true ? '洗得飞快！上帝正在手忙脚乱' : '帮上帝洗了一把牌，手气 +1',
-          ms: 1800,
-        );
-      } else if (j['error'] == 'not_lobby') {
+    final j = await _api.action(roomId, token, 'cheerShuffle');
+    if (!mounted || _disposed) return;
+    if (epoch != _roomEpoch) {
+      _setState(() => _helpShuffleBusy = false);
+      return;
+    }
+    if (j['ok'] != true) {
+      _setState(() => _helpShuffleBusy = false);
+      if (j['error'] == 'not_lobby') {
         showAppToast(context, '上帝已经发牌啦', ms: 1800);
       }
-    }());
-    await Future<void>.delayed(const Duration(milliseconds: 1200));
+      return;
+    }
+    final cheerRaw = j['shuffleCheer'];
+    final cheerId = cheerRaw is Map ? asInt(cheerRaw['id']) : 0;
+    final variant = cheerId > 0 ? shuffleVariantForId(cheerId) : randomShuffleVariant(_random);
+    showAppToast(
+      context,
+      j['throttled'] == true ? '洗得飞快！上帝正在手忙脚乱' : '帮上帝洗了一把牌，手气 +1',
+      ms: 2400,
+    );
+    _shuffleController.stop();
+    _shuffleController.value = 0;
+    _setState(() => _shuffleVariant = variant % kShuffleVariantCount);
+    try {
+      await _shuffleController.forward(from: 0).orCancel;
+    } catch (_) {
+      if (mounted && !_disposed) _setState(() => _helpShuffleBusy = false);
+      return;
+    }
     if (!mounted || _disposed) return;
     _setState(() => _helpShuffleBusy = false);
   }
@@ -1343,11 +1358,55 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
       ],
     );
 
-    if (!_roomSwitching) return page;
+    // 帮上帝洗牌时整屏切换为与上帝端相同的 10 张牌洗牌舞台。
+    final content = AnimatedBuilder(
+      animation: _shuffleController,
+      child: page,
+      builder: (context, child) {
+        final p = _shuffleController.value;
+        final active = _helpShuffleBusy && p > 0 && p < 1;
+        if (!active) return child!;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            child!,
+            ColoredBox(
+              color: AppColors.black,
+              child: SafeArea(
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: Center(
+                        child: ShuffleDeck(animation: _shuffleController, variant: _shuffleVariant),
+                      ),
+                    ),
+                    Positioned(
+                      top: 10,
+                      left: 0,
+                      right: 0,
+                      child: IgnorePointer(
+                        child: Center(
+                          child: Text(
+                            '正在帮上帝洗牌',
+                            style: TextStyle(color: AppColors.dim, fontSize: 10, letterSpacing: 3),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (!_roomSwitching) return content;
     return Stack(
       fit: StackFit.expand,
       children: [
-        page,
+        content,
         ColoredBox(
           color: const Color(0xB3000000),
           child: Center(

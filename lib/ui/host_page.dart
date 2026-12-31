@@ -15,6 +15,7 @@ import '../services/audio_service.dart';
 import '../services/storage.dart';
 import '../theme.dart';
 import 'player_page.dart';
+import 'shuffle_deck.dart';
 import 'widgets.dart';
 
 class HostPage extends StatefulWidget {
@@ -56,6 +57,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
 
   late final AnimationController _shuffleController;
   bool _shuffling = false;
+  int _shuffleVariant = 0;
   bool _qrCollapsed = false;
   bool _qrTouched = false;
   int _seenShuffleCheerId = 0;
@@ -91,8 +93,6 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
   bool _autoNarrate = false;
   bool _wakeOn = false;
   bool _wakeBroken = false;
-  bool _leaving = false;
-  bool _allowLeave = false;
   bool _poisonMode = false;
   bool _gameFreshScheduled = false;
   bool _transferringGod = false;
@@ -213,7 +213,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
     final who = '${c.seat} 号 ${c.name.isEmpty ? '玩家' : c.name}';
     showAppToast(context, '$who 帮上帝洗了一把牌', ms: 2400);
     if (ModalRoute.of(context)?.isCurrent == true && !_shuffling) {
-      unawaited(_playShuffle());
+      unawaited(_playShuffle(variant: shuffleVariantForId(c.id)));
     }
   }
 
@@ -350,7 +350,6 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
       _failCount = 0;
       _netText = '';
       _polling = false;
-      _allowLeave = false;
       _createError = '';
       _seenShuffleCheerId = 0;
       _lastPlayerCount = null;
@@ -899,13 +898,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
       showAppToast(context, chk.reason);
       return;
     }
-    final ok = await showAppConfirm(
-      context,
-      title: '确认发牌？',
-      message: '$n 人局：${boardText(chk.counts)}\n\n确认后给当前 $n 位玩家随机发牌。',
-      confirmText: '发牌',
-    );
-    if (!ok || !mounted) return;
+    // 起手式按钮本身就是明确动作，直接发牌，不再弹二次确认。
     _cancelStepSync();
     _narrToken++;
     _narrating = false;
@@ -953,13 +946,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
 
   Future<void> _promptBoardMismatch(int lastCount) async {
     final n = _playerCount;
-    final ok = await showAppConfirm(
-      context,
-      title: '人数已变化',
-      message: '上局板子是 $lastCount 人，现在有 $n 人。回到大厅后会按当前人数重新匹配板子。',
-      confirmText: '回大厅',
-    );
-    if (!ok || !mounted) return;
+    showAppToast(context, '人数已变化（$lastCount 人 → $n 人），已回到大厅按当前人数匹配板子', ms: 2600);
     await _resetRoomNow();
   }
 
@@ -973,13 +960,6 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
       await _promptBoardMismatch(roles.length);
       return;
     }
-    final ok = await showAppConfirm(
-      context,
-      title: '重新发牌？',
-      message: '沿用上一局板子，给当前 $_playerCount 人重新随机发牌。',
-      confirmText: '重新发牌',
-    );
-    if (!ok || !mounted) return;
     await _dealAgain(roles, '已重新发牌');
   }
 
@@ -993,24 +973,18 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
       await _promptBoardMismatch(roles.length);
       return;
     }
-    // 精简模式主打“只发牌+快速下一把”，不再二次确认；完整模式保留防误触确认。
-    if (!_isMinimal()) {
-      final ok = await showAppConfirm(
-        context,
-        title: '开始下一局？',
-        message: '保留当前 $_playerCount 人座位，沿用上一局板子重新发牌。',
-        confirmText: '开始下一局',
-      );
-      if (!ok || !mounted) return;
-    }
+    // 下一把直接沿用当前座位与板子发牌，不再弹确认框。
     await _dealAgain(roles, '下一局已开始');
   }
 
-  Future<void> _playShuffle() async {
+  Future<void> _playShuffle({int? variant}) async {
     if (!mounted || _disposed || _room?.isLobby != true) return;
     _shuffleController.stop();
     _shuffleController.value = 0;
-    _setState(() => _shuffling = true);
+    _setState(() {
+      _shuffleVariant = (variant ?? randomShuffleVariant()) % kShuffleVariantCount;
+      _shuffling = true;
+    });
     try {
       await _shuffleController.forward().orCancel;
     } catch (_) {
@@ -1034,13 +1008,6 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
   }
 
   Future<void> _doReset() async {
-    final ok = await showAppConfirm(
-      context,
-      title: '回到大厅？',
-      message: '本局身份和进度会作废，房间回到大厅状态。',
-      confirmText: '回到大厅',
-    );
-    if (!ok || !mounted) return;
     await _resetRoomNow();
   }
 
@@ -1123,14 +1090,6 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
   }
 
   Future<void> _doFinish(String winner) async {
-    final isWolf = winner == 'wolf';
-    final ok = await showAppConfirm(
-      context,
-      title: '判定${isWolf ? '狼人' : '好人'}胜利？',
-      message: '玩家手机将同步显示胜负结果。',
-      confirmText: '判定',
-    );
-    if (!ok || !mounted) return;
     _cancelStepSync();
     _narrToken++;
     _setState(() => _narrating = false);
@@ -1806,34 +1765,12 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
   @override
   Widget build(BuildContext context) {
     final r = _room;
-    return PopScope(
-      canPop: _roomId.isEmpty || _allowLeave,
-      onPopInvokedWithResult: (didPop, result) async {
-        if (didPop || _leaving) return;
-        _leaving = true;
-        final navigator = Navigator.of(context);
-        final playing = r != null && r.status == 'playing';
-        final ok = await showAppConfirm(
-          context,
-          title: '离开房间？',
-          message: playing
-              ? '游戏仍在进行，离开后提词和氛围音会停止；房间会保留，可从首页「我是上帝」继续。'
-              : '房间会保留，可从首页「我是上帝」继续。',
-          confirmText: '离开',
-          cancelText: '继续',
-        );
-        _leaving = false;
-        if (ok && mounted) {
-          setState(() => _allowLeave = true);
-          navigator.pop();
-        }
-      },
-      child: Scaffold(
-        backgroundColor: AppColors.black,
-        body: SafeArea(
-          bottom: false,
-          child: r == null ? _buildCreate() : (r.isLobby ? _buildLobby(r) : _buildPlay(r)),
-        ),
+    // 离开房间直接返回首页：房间与上帝凭证已保存在本地，可从首页继续恢复。
+    return Scaffold(
+      backgroundColor: AppColors.black,
+      body: SafeArea(
+        bottom: false,
+        child: r == null ? _buildCreate() : (r.isLobby ? _buildLobby(r) : _buildPlay(r)),
       ),
     );
   }
@@ -1950,18 +1887,9 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
   }
 
   Future<void> _kickPlayer(PlayerRec p) async {
-    if (!p.isBot) {
-      final ok = await showAppConfirm(
-        context,
-        title: '移出 ${p.seat} 号 · ${p.name}？',
-        message: '该玩家会离开当前房间，之后可重新扫码入座。',
-        confirmText: '移出',
-      );
-      if (!ok || !mounted) return;
-    }
     _vibrate();
     final j = await _action('kick', {'seat': p.seat});
-    if (p.isBot && j['ok'] == true && mounted) {
+    if (j['ok'] == true && mounted) {
       showAppToast(context, '已移出 ${p.name}');
     }
   }
@@ -2020,7 +1948,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
               const Padding(
                 padding: EdgeInsets.fromLTRB(22, 0, 22, 12),
                 child: Text(
-                  '选择接任上帝的真人玩家；确认后你会变成玩家，坐到对方原来的座位，对方设备会自动切到上帝端。',
+                  '点击接任上帝的真人玩家即可直接转让：你会变成玩家，坐到对方原来的座位，对方设备会自动切到上帝端。',
                   style: TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5),
                 ),
               ),
@@ -2071,13 +1999,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
       }
     }
     if (target == null) return;
-    final ok = await showAppConfirm(
-      context,
-      title: '把上帝转让给 ${target.seat} 号「${target.name}」？',
-      message: '你将变成玩家，坐到 ${target.seat} 号；对方手机会自动切到上帝端。',
-      confirmText: '确认转让',
-    );
-    if (!ok || !mounted || _disposed) return;
+    // 底部弹层里点选玩家就是明确选择，直接转让，不再弹二次确认。
     await _transferGod(target);
   }
 
@@ -2107,7 +2029,6 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
     _syncTimer?.cancel();
     _syncTimer = null;
     _narrToken++;
-    _allowLeave = true;
     unawaited(_audio.stopSeq());
     unawaited(_audio.ambientStop());
     unawaited(_updateWake(false));
@@ -2409,7 +2330,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                     child: SizedBox(
                       width: stageW,
                       height: constraints.maxHeight,
-                      child: _ShuffleDeck(animation: _shuffleController),
+                      child: ShuffleDeck(animation: _shuffleController, variant: _shuffleVariant),
                     ),
                   ),
                 ),
@@ -3705,308 +3626,6 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
           ),
         ),
       ],
-    );
-  }
-}
-
-class _ShufflePose {
-  const _ShufflePose({
-    required this.x,
-    required this.y,
-    required this.rotZ,
-    required this.rotY,
-    required this.rotX,
-    required this.scale,
-    required this.depth,
-    required this.glow,
-  });
-
-  final double x;
-  final double y;
-  final double rotZ;
-  final double rotY;
-  final double rotX;
-  final double scale;
-  final double depth;
-  final double glow;
-}
-
-double _shuffleClamp01(double v) => v < 0 ? 0 : (v > 1 ? 1 : v);
-double _shuffleLerp(double a, double b, double t) => a + (b - a) * t;
-
-_ShufflePose _shuffleFanPose(
-  int i,
-  double w,
-  double h,
-  double cw, {
-  required double sx,
-  required double sy,
-  required double tilt,
-  bool mirrored = false,
-  double scale = 1,
-}) {
-  final side = i < 5 ? -1.0 : 1.0;
-  final lane = (i % 5) - 2.0;
-  final split = mirrored ? -side : side;
-  return _ShufflePose(
-    x: split * w * 0.175 * sx + lane * cw * 0.02,
-    y: lane * h * 0.1175 * sy,
-    rotZ: (lane * 0.05 + split * 0.05) * tilt,
-    rotY: 0,
-    rotX: 0,
-    scale: scale,
-    depth: i * 0.02,
-    glow: 0,
-  );
-}
-
-double _shuffleRingAngle(int i, double u) =>
-    -math.pi / 2 + i * math.pi * 0.2 + u * math.pi * 2 * 1.35;
-
-_ShufflePose _shuffleRingPose(int i, double u, double w, double h) {
-  final angle = _shuffleRingAngle(i, u);
-  final rp = 1 + 0.075 * math.sin(u * math.pi * 3 + i * 0.7);
-  final x = math.cos(angle) * w * 0.285 * rp;
-  final y = math.sin(angle) * h * 0.270 * rp;
-  final rotZ = angle + math.pi / 2 + math.sin(u * math.pi * 4 + i * 0.5) * 0.16;
-  final rotY = math.sin(u * math.pi * 4 + i * 0.6) * 0.62;
-  final rotX = math.sin(u * math.pi * 2 + i * 0.4) * 0.12;
-  final scale = 0.93 + 0.08 * math.sin(u * math.pi * 4 + i * 0.8);
-  final depth = 0.5 + 0.5 * math.sin(angle);
-  final glow = 0.4 + 0.6 * (0.5 + 0.5 * math.sin(u * math.pi * 2 + i * 0.3));
-  return _ShufflePose(
-    x: x,
-    y: y,
-    rotZ: rotZ,
-    rotY: rotY,
-    rotX: rotX,
-    scale: scale,
-    depth: depth,
-    glow: glow,
-  );
-}
-
-_ShufflePose _shufflePoseAt(int i, double p, double w, double h, double cw, double ch) {
-  final side = i < 5 ? -1.0 : 1.0;
-  final lane = (i % 5) - 2.0;
-
-  // ① 蓄势展开：两叠牌向四周撑开。
-  if (p < 0.11) {
-    final a = Curves.easeOutCubic.transform(_shuffleClamp01(p / 0.11));
-    return _shuffleFanPose(i, w, h, cw, sx: 1 + 0.12 * a, sy: 1 + 0.07 * a, tilt: 1 + 0.35 * a);
-  }
-
-  // ② 交叉瀑布：左右两叠交替飞越中心，带 3D 翻转与弧线。
-  if (p < 0.455) {
-    final step = i < 5 ? i * 2 : (i - 5) * 2 + 1;
-    final b0 = 0.11 + step * 0.011;
-    final q = _shuffleClamp01((p - b0) / 0.245);
-    final from = _shuffleFanPose(i, w, h, cw, sx: 1.12, sy: 1.07, tilt: 1.35);
-    final to = _shuffleFanPose(i, w, h, cw, sx: 1.07, sy: 1.04, tilt: 1.20, mirrored: true);
-    if (q <= 0) return from;
-    final qe = Curves.easeInOutCubic.transform(q);
-    final arc = math.sin(math.pi * q);
-    return _ShufflePose(
-      x: _shuffleLerp(from.x, to.x, qe),
-      y: _shuffleLerp(from.y, to.y, qe) - side * arc * h * 0.095 + arc * lane * h * 0.006,
-      rotZ: _shuffleLerp(from.rotZ, to.rotZ, qe) + side * arc * 0.55,
-      rotY: side * q * math.pi * 2,
-      rotX: arc * 0.18,
-      scale: 1 + 0.10 * arc,
-      depth: arc * 1.2 + i * 0.01,
-      glow: arc,
-    );
-  }
-
-  // ③ 螺旋漩涡：10 张牌排成椭圆花环，绕中心旋转约 1.35 圈并上下翻飞。
-  if (p < 0.78) {
-    final u = _shuffleClamp01((p - 0.455) / 0.325);
-    final target = _shuffleFanPose(i, w, h, cw, sx: 1.07, sy: 1.04, tilt: 1.20, mirrored: true);
-    final ring = _shuffleRingPose(i, u, w, h);
-    final blend = Curves.easeInOutCubic.transform(_shuffleClamp01(u / 0.22));
-    return _ShufflePose(
-      x: _shuffleLerp(target.x, ring.x, blend),
-      y: _shuffleLerp(target.y, ring.y, blend),
-      rotZ: _shuffleLerp(target.rotZ, ring.rotZ, blend),
-      rotY: _shuffleLerp(side * math.pi * 2, ring.rotY, blend),
-      rotX: ring.rotX * blend,
-      scale: _shuffleLerp(1.0, ring.scale, blend),
-      depth: _shuffleLerp(i * 0.01, ring.depth, blend),
-      glow: ring.glow * blend,
-    );
-  }
-
-  // ④ 收拢成牌摞：漩涡向中心坍缩，层层叠起并有一瞬间的放大回弹。
-  if (p < 0.945) {
-    final d = _shuffleClamp01((p - 0.78) / 0.165);
-    final de = Curves.easeInOutCubic.transform(d);
-    final ring = _shuffleRingPose(i, 1, w, h);
-    final deckX = (i - 4.5) * cw * 0.012;
-    final deckY = (i - 4.5) * ch * 0.006;
-    final deckRot = (i - 4.5) * 0.022;
-    final twoPi = math.pi * 2;
-    final startRot = ring.rotZ - ((ring.rotZ - deckRot) / twoPi).roundToDouble() * twoPi;
-    final arc = math.sin(math.pi * d);
-    return _ShufflePose(
-      x: _shuffleLerp(ring.x, deckX, de),
-      y: _shuffleLerp(ring.y, deckY, de) + arc * math.sin(_shuffleRingAngle(i, 1)) * h * 0.02,
-      rotZ: _shuffleLerp(startRot, deckRot, de),
-      rotY: ring.rotY * (1 - de),
-      rotX: ring.rotX * (1 - de),
-      scale: _shuffleLerp(ring.scale, 1.02, de) + 0.06 * arc,
-      depth: _shuffleLerp(ring.depth, i * 0.02, de),
-      glow: (1 - de) * ring.glow + arc * 0.8,
-    );
-  }
-
-  // ⑤ 定格：牌摞轻微回落。
-  final settle = Curves.easeOutCubic.transform(_shuffleClamp01((p - 0.945) / 0.055));
-  return _ShufflePose(
-    x: (i - 4.5) * cw * 0.012,
-    y: (i - 4.5) * ch * 0.006,
-    rotZ: (i - 4.5) * 0.022,
-    rotY: 0,
-    rotX: 0,
-    scale: 1.02 - 0.02 * settle,
-    depth: i * 0.02,
-    glow: (1 - settle) * 0.8,
-  );
-}
-
-class _ShuffleAuraPainter extends CustomPainter {
-  const _ShuffleAuraPainter({required this.p});
-
-  final double p;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-    final center = Offset(w / 2, h / 2);
-    final enter = Curves.easeOutCubic.transform(_shuffleClamp01((p - 0.06) / 0.20));
-    final exit = 1 - Curves.easeInCubic.transform(_shuffleClamp01((p - 0.94) / 0.06));
-    final aura = enter * exit;
-    if (aura <= 0.001) return;
-
-    final pulse = 0.5 + 0.5 * math.sin(p * math.pi * 4 - math.pi / 2);
-    final collapseT = _shuffleClamp01((p - 0.78) / 0.22);
-    final collapse = math.sin(math.pi * collapseT) * math.sin(math.pi * collapseT);
-    final radius = math.min(w, h) * (0.50 + 0.10 * pulse);
-    final glowPaint = Paint()
-      ..shader = RadialGradient(colors: [
-        Color.fromRGBO(255, 255, 255, ((0.10 + 0.06 * pulse + 0.16 * collapse) * aura).clamp(0.0, 1.0)),
-        const Color.fromRGBO(255, 255, 255, 0),
-      ]).createShader(Rect.fromCircle(center: center, radius: radius));
-    canvas.drawCircle(center, radius, glowPaint);
-
-    canvas.save();
-    canvas.translate(center.dx, center.dy);
-
-    final ringPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.1
-      ..color = Colors.white.withValues(alpha: (0.16 * aura).clamp(0.0, 1.0));
-    final rect1 = Rect.fromCenter(center: Offset.zero, width: w * 0.66, height: h * 0.60);
-    canvas.save();
-    canvas.rotate(p * math.pi * 2 * 0.9);
-    canvas.drawArc(rect1, 0.1, math.pi * 1.15, false, ringPaint);
-    canvas.drawArc(rect1, math.pi + 0.1, math.pi * 0.55, false, ringPaint);
-    canvas.restore();
-
-    final ringPaint2 = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.8
-      ..color = Colors.white.withValues(alpha: (0.10 * aura).clamp(0.0, 1.0));
-    final rect2 = Rect.fromCenter(center: Offset.zero, width: w * 0.52, height: h * 0.74);
-    canvas.save();
-    canvas.rotate(-p * math.pi * 2 * 1.3);
-    canvas.drawArc(rect2, 0.6, math.pi * 0.8, false, ringPaint2);
-    canvas.drawArc(rect2, math.pi + 0.6, math.pi * 0.5, false, ringPaint2);
-    canvas.restore();
-
-    final dotPaint = Paint();
-    for (var k = 0; k < 10; k++) {
-      final a = p * math.pi * 2 * 1.4 + k * math.pi * 2 / 10;
-      final sp = Offset(math.cos(a) * w * 0.36, math.sin(a) * h * 0.33);
-      final twinkle = 0.5 + 0.5 * math.sin(p * math.pi * 8 + k * 1.7);
-      dotPaint.color = Colors.white.withValues(alpha: ((0.10 + 0.22 * twinkle) * aura).clamp(0.0, 1.0));
-      canvas.drawCircle(sp, 1.2 + 1.6 * twinkle, dotPaint);
-    }
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _ShuffleAuraPainter oldDelegate) => oldDelegate.p != p;
-}
-
-class _ShuffleDeck extends StatelessWidget {
-  const _ShuffleDeck({required this.animation});
-
-  final Animation<double> animation;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: animation,
-      builder: (context, _) {
-        final t = animation.value.clamp(0.0, 1.0).toDouble();
-        return LayoutBuilder(builder: (context, constraints) {
-          final w = constraints.maxWidth;
-          final h = constraints.maxHeight;
-          final cardW = math.min(math.min(w * 0.48, h * 0.30), 230.0).clamp(100.0, 230.0).toDouble();
-          final cardH = cardW / kCardBackAspect;
-          final poses = [for (var i = 0; i < 10; i++) _shufflePoseAt(i, t, w, h, cardW, cardH)];
-          final order = List<int>.generate(10, (i) => i)..sort((a, b) => poses[a].depth.compareTo(poses[b].depth));
-          return Stack(
-            alignment: Alignment.center,
-            clipBehavior: Clip.none,
-            children: [
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: CustomPaint(painter: _ShuffleAuraPainter(p: t)),
-                ),
-              ),
-              for (final idx in order)
-                Builder(builder: (_) {
-                  final pose = poses[idx];
-                  final matrix = Matrix4.identity()
-                    ..setEntry(3, 2, 0.0012)
-                    ..rotateZ(pose.rotZ)
-                    ..rotateY(pose.rotY)
-                    ..rotateX(pose.rotX)
-                    ..multiply(Matrix4.diagonal3Values(pose.scale, pose.scale, 1.0));
-                  return Transform.translate(
-                    offset: Offset(pose.x, pose.y),
-                    child: Transform(
-                      alignment: Alignment.center,
-                      transform: matrix,
-                      child: Container(
-                        width: cardW,
-                        height: cardH,
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0x40FFFFFF), width: 0.9),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Color.fromRGBO(255, 255, 255, (0.12 * pose.glow).clamp(0.0, 1.0)),
-                              blurRadius: 34,
-                              spreadRadius: 2,
-                            ),
-                            const BoxShadow(color: Color(0x99000000), blurRadius: 22, offset: Offset(0, 10)),
-                          ],
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(13),
-                          child: Image.asset('assets/cards/back.webp', fit: BoxFit.cover),
-                        ),
-                      ),
-                    ),
-                  );
-                }),
-            ],
-          );
-        });
-      },
     );
   }
 }
