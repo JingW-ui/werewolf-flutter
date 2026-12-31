@@ -65,24 +65,17 @@ class TextAction extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: Colors.transparent,
-      child: Ink(
-        decoration: BoxDecoration(
-          color: AppBtn.bg,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: onTap == null ? AppBtn.borderWeak : AppBtn.border),
-        ),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(10),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-            child: Text(
-              label,
-              style: TextStyle(
-                color: onTap == null ? AppBtn.textDim : (color ?? AppBtn.text),
-                fontSize: fontSize,
-                fontWeight: FontWeight.w600,
-              ),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: onTap == null ? AppBtn.textDim : (color ?? AppBtn.text),
+              fontSize: fontSize,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ),

@@ -1058,14 +1058,9 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: AppBtn.bg,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: AppBtn.border),
-                    ),
-                    child: const Row(
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(Icons.edit_rounded, size: 11, color: AppBtn.textWeak),
@@ -1090,21 +1085,18 @@ class _PlayerPageState extends State<PlayerPage> with TickerProviderStateMixin, 
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: _openRoster,
-                child: Container(
+                child: SizedBox(
                   height: 36,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  decoration: BoxDecoration(
-                    color: AppBtn.bg,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: AppBtn.border),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.people_alt_outlined, size: 15, color: AppBtn.text),
-                      SizedBox(width: 5),
-                      Text('名单', style: TextStyle(color: AppBtn.text, fontSize: 12.5, fontWeight: FontWeight.w700)),
-                    ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.people_alt_outlined, size: 16, color: AppBtn.text),
+                        SizedBox(width: 5),
+                        Text('名单', style: TextStyle(color: AppBtn.text, fontSize: 13, fontWeight: FontWeight.w700)),
+                      ],
+                    ),
                   ),
                 ),
               ),

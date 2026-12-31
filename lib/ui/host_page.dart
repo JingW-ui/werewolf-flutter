@@ -2677,7 +2677,9 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
             mainAxisSize: MainAxisSize.min,
             children: [
               NetBadge(text: _netText),
-              if (_netText.isNotEmpty) const SizedBox(width: 6),
+              if (_netText.isNotEmpty) const SizedBox(width: 4),
+              _buildMuteIconButton(),
+              const SizedBox(width: 2),
               TextAction('下一把', onTap: _doNextGame),
               TextAction('更多', onTap: _openMore),
             ],
@@ -2897,8 +2899,6 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                _buildAmbientBar(),
                 const SizedBox(height: 8),
               ],
             ),
@@ -3559,33 +3559,18 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
     ]);
   }
 
-  Widget _buildAmbientBar() {
+  Widget _buildMuteIconButton() {
     final muted = _audio.muted;
-    return Center(
-      child: SizedBox(
-        width: 124,
-        child: Material(
-          color: AppBtn.bg,
-          shape: StadiumBorder(side: BorderSide(color: muted ? AppBtn.borderStrong : AppBtn.borderWeak)),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => _onAmbientTap('mute'),
-            child: SizedBox(
-              height: 38,
-              child: Center(
-                child: Text(
-                  muted ? '已静音' : '静音',
-                  style: TextStyle(
-                    color: muted ? AppBtn.textStrong : AppBtn.textWeak,
-                    fontSize: 12,
-                    fontWeight: muted ? FontWeight.w700 : FontWeight.w600,
-                    letterSpacing: 0.6,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
+    return IconButton(
+      onPressed: () => _onAmbientTap('mute'),
+      tooltip: muted ? '取消静音' : '静音',
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 36, height: 36),
+      visualDensity: VisualDensity.compact,
+      icon: Icon(
+        muted ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+        size: 22,
+        color: muted ? AppColors.muted : AppColors.white,
       ),
     );
   }
