@@ -14,6 +14,7 @@ import '../services/api.dart';
 import '../services/audio_service.dart';
 import '../services/storage.dart';
 import '../theme.dart';
+import 'player_page.dart';
 import 'widgets.dart';
 
 class HostPage extends StatefulWidget {
@@ -92,8 +93,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
   bool _allowLeave = false;
   bool _poisonMode = false;
   bool _gameFreshScheduled = false;
-  bool _qrCollapsed = false;
-  bool _qrTouched = false;
+  bool _transferringGod = false;
 
   int get _playerCount => _room?.players.length ?? 0;
 
@@ -1095,8 +1095,6 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
         _failCount = 0;
         _netText = '';
         _polling = false;
-        _qrCollapsed = false;
-        _qrTouched = false;
         _lastPlayerCount = newRoom?.players.length ?? 0;
         _shuffling = false;
         _shuffleJustFinished = false;
@@ -1381,11 +1379,11 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                             final step = pos.steps[i];
                             final cur = i == pos.idx;
                             final canJump = _overviewJumpAllowed(pos, i, g.nightLocked);
-                            final fg = cur ? AppColors.black : (canJump ? AppColors.white : AppColors.dim);
+                            final fg = cur ? AppBtn.textStrong : (canJump ? AppBtn.text : AppBtn.textDim);
                             return Padding(
                               padding: const EdgeInsets.only(bottom: 6),
                               child: Material(
-                                color: cur ? AppColors.white : AppColors.surface2,
+                                color: AppBtn.bg,
                                 borderRadius: BorderRadius.circular(14),
                                 clipBehavior: Clip.antiAlias,
                                 child: InkWell(
@@ -1404,8 +1402,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                                       borderRadius: BorderRadius.circular(14),
                                       border: Border.all(
                                         color: cur
-                                            ? AppColors.white
-                                            : (canJump ? AppColors.white.withValues(alpha: 0.22) : Colors.transparent),
+                                            ? AppBtn.borderStrong
+                                            : (canJump ? AppBtn.borderWeak : AppBtn.borderWeak.withValues(alpha: 0.08)),
                                       ),
                                     ),
                                     child: Row(
@@ -1415,7 +1413,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                                           child: Text(
                                             '${i + 1}',
                                             style: TextStyle(
-                                              color: cur ? AppColors.black.withValues(alpha: 0.55) : AppColors.dim,
+                                              color: cur ? AppBtn.textWeak : AppBtn.textDim,
                                               fontSize: 12,
                                               fontWeight: FontWeight.w700,
                                               fontFeatures: const [FontFeature.tabularFigures()],
@@ -1433,16 +1431,16 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                                           ),
                                         ),
                                         if (cur)
-                                          Text(
+                                          const Text(
                                             '当前',
                                             style: TextStyle(
-                                              color: AppColors.black.withValues(alpha: 0.55),
+                                              color: AppBtn.textWeak,
                                               fontSize: 12,
                                               fontWeight: FontWeight.w600,
                                             ),
                                           )
                                         else if (canJump)
-                                          const Icon(Icons.chevron_right_rounded, color: AppColors.muted, size: 20),
+                                          const Icon(Icons.chevron_right_rounded, color: AppBtn.textWeak, size: 20),
                                       ],
                                     ),
                                   ),
@@ -1984,6 +1982,134 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
     }
   }
 
+  Future<void> _openTransferGod() async {
+    final r = _room;
+    if (r == null || !r.isLobby || _transferringGod) return;
+    final targets = r.players.where((p) => !p.isBot).toList()..sort((a, b) => a.seat.compareTo(b.seat));
+    if (targets.isEmpty) {
+      showAppToast(context, '还没有真人玩家入座，暂时不能转让');
+      return;
+    }
+    final seat = await showModalBottomSheet<int>(
+      context: context,
+      useSafeArea: true,
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(22, 0, 22, 6),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('转让上帝', style: TextStyle(color: AppColors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(22, 0, 22, 12),
+                child: Text(
+                  '选择接任上帝的真人玩家；确认后你会变成玩家，坐到对方原来的座位，对方设备会自动切到上帝端。',
+                  style: TextStyle(color: AppColors.muted, fontSize: 12, height: 1.5),
+                ),
+              ),
+              for (final p in targets)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
+                  child: Material(
+                    color: AppBtn.bg,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: const BorderSide(color: AppBtn.border),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => Navigator.of(ctx).pop(p.seat),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                        child: Row(
+                          children: [
+                            Text('${p.seat} 号', style: const TextStyle(color: AppBtn.textWeak, fontSize: 13, fontWeight: FontWeight.w600)),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                p.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: AppBtn.text, fontSize: 15, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            const Text('转让 ›', style: TextStyle(color: AppBtn.textStrong, fontSize: 12, fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || _disposed || seat == null) return;
+    PlayerRec? target;
+    for (final p in targets) {
+      if (p.seat == seat) {
+        target = p;
+        break;
+      }
+    }
+    if (target == null) return;
+    final ok = await showAppConfirm(
+      context,
+      title: '把上帝转让给 ${target.seat} 号「${target.name}」？',
+      message: '你将变成玩家，坐到 ${target.seat} 号；对方手机会自动切到上帝端。',
+      confirmText: '确认转让',
+    );
+    if (!ok || !mounted || _disposed) return;
+    await _transferGod(target);
+  }
+
+  Future<void> _transferGod(PlayerRec target) async {
+    if (_transferringGod || _roomId.isEmpty || _godToken.isEmpty) return;
+    _transferringGod = true;
+    _vibrate();
+    final roomId = _roomId;
+    final j = await _api.action(roomId, _godToken, 'transferGod', {'seat': target.seat});
+    if (!mounted || _disposed) {
+      _transferringGod = false;
+      return;
+    }
+    if (j['ok'] != true || j['playerToken'] == null) {
+      _transferringGod = false;
+      showAppToast(context, '转让失败：${errorText(j)}');
+      unawaited(_refreshState());
+      return;
+    }
+    final session = PlayerSession(
+      token: asStr(j['playerToken']),
+      name: asStr(j['name'], asStr(_room?.hostName, '上帝')),
+      seat: asInt(j['seat'], target.seat),
+    );
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    _narrToken++;
+    _allowLeave = true;
+    unawaited(_audio.stopSeq());
+    unawaited(_audio.ambientStop());
+    unawaited(_updateWake(false));
+    await WwStorage.savePlayer(roomId, session);
+    await WwStorage.clearHost();
+    if (!mounted || _disposed) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(builder: (_) => PlayerPage(initialRoom: roomId)),
+    );
+  }
+
   Future<void> _toggleLobbyLock() async {
     final r = _room;
     if (r == null || !r.isLobby) return;
@@ -2002,18 +2128,211 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
     }
   }
 
+  Future<void> _openLobbyManage() async {
+    final room = _room;
+    if (room == null || !room.isLobby) return;
+    _vibrate();
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheet) {
+            final r = _room;
+            if (r == null || !r.isLobby) return const SizedBox.shrink();
+            final players = List<PlayerRec>.from(r.players)..sort((a, b) => a.seat.compareTo(b.seat));
+            final n = players.length;
+            final botCount = players.where((p) => p.isBot).length;
+            final botTarget = 12 < r.maxPlayers ? 12 : r.maxPlayers;
+            final fillAdd = botTarget - n > 0 ? botTarget - n : 0;
+            final b = _currentBoard();
+            final maxP = r.maxPlayers;
+
+            void closeThen(Future<void> Function() fn) {
+              Navigator.of(ctx).pop();
+              Future<void>.delayed(const Duration(milliseconds: 220), () {
+                if (mounted && !_disposed) unawaited(fn());
+              });
+            }
+
+            return SafeArea(
+              top: false,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.82),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text('名单与管理', style: TextStyle(color: AppColors.white, fontSize: 18, fontWeight: FontWeight.w700)),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.of(ctx).pop(),
+                            icon: const Icon(Icons.close_rounded, color: AppColors.white, size: 22),
+                            tooltip: '关闭',
+                          ),
+                        ],
+                      ),
+                      Row(
+                        children: [
+                          const Text('入座名单', style: TextStyle(color: AppColors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                          const Spacer(),
+                          Text('$n / $maxP · 点击座位可移出', style: const TextStyle(color: AppColors.dim, fontSize: 11)),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      if (players.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 12),
+                          child: Text('还没有玩家入座', textAlign: TextAlign.center, style: TextStyle(color: AppColors.muted, fontSize: 13)),
+                        )
+                      else
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final p in players)
+                              Material(
+                                color: p.isBot ? AppColors.surface2 : AppColors.surface,
+                                shape: p.isBot ? const StadiumBorder(side: BorderSide(color: AppColors.line)) : const StadiumBorder(),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  onTap: () async {
+                                    await _kickPlayer(p);
+                                    if (mounted && !_disposed) setSheet(() {});
+                                  },
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(11, 6, 8, 6),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text.rich(
+                                          TextSpan(
+                                            children: [
+                                              TextSpan(text: '${p.seat}', style: const TextStyle(color: AppColors.white, fontWeight: FontWeight.w800, fontSize: 13)),
+                                              TextSpan(text: '  ${p.name}', style: TextStyle(color: p.isBot ? AppColors.muted : AppColors.gray, fontSize: 13)),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 5),
+                                        const Icon(Icons.close_rounded, color: AppColors.dim, size: 14),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      if (botCount > 0) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          '$botCount 名人机仅用于上帝排练或补位，点击人机座位可移出',
+                          style: const TextStyle(color: AppColors.dim, fontSize: 11, height: 1.4),
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      Material(
+                        color: AppColors.surface,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: BorderSide(color: b.valid ? AppColors.line : AppColors.white),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () => closeThen(_openBoardEditor),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    b.valid
+                                        ? '本局板子 · $n 人：${boardText(b.counts)}'
+                                        : '板子需要调整：${b.reason.isEmpty ? '板子还没配好' : b.reason}',
+                                    style: TextStyle(color: b.valid ? AppColors.muted : AppColors.white, fontSize: 12, height: 1.5, fontWeight: b.valid ? FontWeight.w400 : FontWeight.w600),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                const Text('调整板子 ›', style: TextStyle(color: AppBtn.text, fontSize: 12, fontWeight: FontWeight.w700)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _LobbyMiniButton(
+                            label: r.locked ? '已锁定 · 点击解锁' : '锁定房间',
+                            onTap: () async {
+                              await _toggleLobbyLock();
+                              if (mounted && !_disposed) setSheet(() {});
+                            },
+                          ),
+                          _LobbyMiniButton(
+                            label: '＋ 添加人机',
+                            onTap: n < maxP
+                                ? () async {
+                                    await _addBots(1);
+                                    if (mounted && !_disposed) setSheet(() {});
+                                  }
+                                : null,
+                          ),
+                          if (fillAdd > 0)
+                            _LobbyMiniButton(
+                              label: '补到 $botTarget 人（+$fillAdd）',
+                              onTap: () async {
+                                await _addBots(fillAdd);
+                                if (mounted && !_disposed) setSheet(() {});
+                              },
+                            ),
+                          if (botCount > 0)
+                            _LobbyMiniButton(
+                              label: '清空人机',
+                              onTap: () async {
+                                await _clearBots();
+                                if (mounted && !_disposed) setSheet(() {});
+                              },
+                            ),
+                          if (players.any((p) => !p.isBot))
+                            _LobbyMiniButton(
+                              label: '转让上帝',
+                              onTap: () => closeThen(_openTransferGod),
+                            ),
+                          if (_shuffleJustFinished && !_shuffling)
+                            _LobbyMiniButton(
+                              label: '重新洗牌',
+                              onTap: () => closeThen(_playShuffle),
+                            ),
+                          _LobbyMiniButton(
+                            label: '复制邀请链接',
+                            onTap: _copyLink,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Widget _buildLobby(GodRoom r) {
     final b = _currentBoard();
     final n = _playerCount;
-    final minimal = _isMinimal(r);
     final reason = _shuffling
         ? '正在洗牌，完成后即可发牌'
         : (n < kMinPlayers ? '至少 2 人入座' : (b.valid ? '' : b.reason));
-    final players = List<PlayerRec>.from(r.players)..sort((a, b) => a.seat.compareTo(b.seat));
-    final botCount = players.where((p) => p.isBot).length;
-    final botTarget = 12 < r.maxPlayers ? 12 : r.maxPlayers;
-    final fillAdd = botTarget - n > 0 ? botTarget - n : 0;
-    final qrCollapsed = _qrCollapsed || (n >= 10 && !_qrTouched);
     final canStart = reason.isEmpty && !_shuffling;
 
     return Column(
@@ -2033,231 +2352,129 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final qrSize = (constraints.maxWidth * 0.42).clamp(128.0, 168.0);
+              final qrSize = math.min(constraints.maxWidth * 0.86, constraints.maxHeight * 0.56).clamp(150.0, 380.0);
               return SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 420),
-                    child: Column(
-                      children: [
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(_shuffling ? '正在洗牌' : '扫码入座', style: const TextStyle(color: AppColors.muted, fontSize: 13, letterSpacing: 3)),
-                            if (!_shuffling) ...[
-                              const SizedBox(width: 4),
-                              TextAction(qrCollapsed ? '展开二维码' : '收起二维码', onTap: () {
-                                setState(() {
-                                  _qrTouched = true;
-                                  _qrCollapsed = !qrCollapsed;
-                                });
-                              }),
-                            ],
-                          ],
-                        ),
-                        if (_shuffling) ...[
-                          const SizedBox(height: 10),
-                          SizedBox(
-                            width: qrSize * 1.6,
-                            height: qrSize * 1.22,
-                            child: _ShuffleDeck(animation: _shuffleController),
-                          ),
-                          const SizedBox(height: 6),
-                          const Text('牌堆洗牌中…', style: TextStyle(color: AppColors.gray, fontSize: 13, fontWeight: FontWeight.w600)),
-                        ] else if (!qrCollapsed) ...[
-                          const SizedBox(height: 10),
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(color: AppColors.white, borderRadius: BorderRadius.circular(20)),
-                            child: QrImageView(
-                              data: playerUrlFor(_roomId),
-                              version: QrVersions.auto,
-                              size: qrSize,
-                              backgroundColor: AppColors.white,
-                              eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: AppColors.black),
-                              dataModuleStyle: const QrDataModuleStyle(dataModuleShape: QrDataModuleShape.square, color: AppColors.black),
-                              gapless: true,
-                              padding: EdgeInsets.zero,
-                              semanticsLabel: '玩家入座二维码',
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 16),
-                        Material(
-                          color: Colors.transparent,
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(10),
-                            onTap: _copyCode,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              child: Text(
-                                _roomId,
-                                style: const TextStyle(
-                                  color: AppColors.white,
-                                  fontSize: 42,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 8,
-                                  fontFeatures: [FontFeature.tabularFigures()],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            TextAction('复制房间号', onTap: _copyCode),
-                            const SizedBox(width: 8),
-                            TextAction('复制邀请链接', onTap: _copyLink),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '$n / ${r.maxPlayers}',
-                              style: const TextStyle(color: AppColors.gray, fontSize: 16, fontWeight: FontWeight.w600, fontFeatures: [FontFeature.tabularFigures()]),
-                            ),
-                            const SizedBox(width: 12),
-                            Material(
-                              color: r.locked ? AppColors.white : AppColors.surface,
-                              shape: StadiumBorder(side: BorderSide(color: r.locked ? AppColors.white : AppColors.line)),
-                              clipBehavior: Clip.antiAlias,
-                              child: InkWell(
-                                onTap: _toggleLobbyLock,
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                  child: Text(
-                                    r.locked ? '已锁定' : '锁定房间',
-                                    style: TextStyle(
-                                      color: r.locked ? AppColors.black : AppColors.gray,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          alignment: WrapAlignment.center,
-                          spacing: 8,
-                          runSpacing: 6,
-                          children: [
-                            _LobbyMiniButton(
-                              label: '＋ 添加人机',
-                              onTap: n < r.maxPlayers ? () => _addBots(1) : null,
-                            ),
-                            if (fillAdd > 0)
-                              _LobbyMiniButton(
-                                label: '补到 $botTarget 人（+$fillAdd）',
-                                onTap: () => _addBots(fillAdd),
-                              ),
-                            if (botCount > 0)
-                              _LobbyMiniButton(label: '清空人机', onTap: _clearBots),
-                          ],
-                        ),
-                        if (botCount > 0) ...[
-                          const SizedBox(height: 6),
+                padding: const EdgeInsets.fromLTRB(18, 8, 18, 10),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: math.max(0, constraints.maxHeight - 18)),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 440),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
                           Text(
-                            '$botCount 名人机仅用于上帝排练或补位，点击人机座位可移出',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(color: AppColors.dim, fontSize: 11, height: 1.4),
+                            _shuffling ? '正在洗牌' : '扫码入座',
+                            style: const TextStyle(color: AppColors.muted, fontSize: 12, letterSpacing: 3),
                           ),
-                        ],
-                        if (players.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          if (_shuffling) ...[
+                            SizedBox(
+                              width: math.min(constraints.maxWidth * 0.86, 360),
+                              height: qrSize * 0.76,
+                              child: _ShuffleDeck(animation: _shuffleController),
+                            ),
+                            const SizedBox(height: 8),
+                            const Text('牌堆洗牌中…', style: TextStyle(color: AppColors.gray, fontSize: 13, fontWeight: FontWeight.w600)),
+                          ] else
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: AppColors.white,
+                                borderRadius: BorderRadius.circular(22),
+                                boxShadow: const [BoxShadow(color: Color(0x14FFFFFF), blurRadius: 36, offset: Offset(0, 10))],
+                              ),
+                              child: QrImageView(
+                                data: playerUrlFor(_roomId),
+                                version: QrVersions.auto,
+                                size: qrSize,
+                                backgroundColor: AppColors.white,
+                                eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: AppColors.black),
+                                dataModuleStyle: const QrDataModuleStyle(dataModuleShape: QrDataModuleShape.square, color: AppColors.black),
+                                gapless: true,
+                                padding: EdgeInsets.zero,
+                                semanticsLabel: '玩家入座二维码',
+                              ),
+                            ),
                           const SizedBox(height: 14),
-                          Wrap(
-                            alignment: WrapAlignment.center,
-                            spacing: 8,
-                            runSpacing: 8,
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                            textBaseline: TextBaseline.alphabetic,
                             children: [
-                              for (final p in players)
-                                Material(
-                                  color: p.isBot ? AppColors.surface2 : AppColors.surface,
-                                  shape: p.isBot ? const StadiumBorder(side: BorderSide(color: AppColors.line)) : const StadiumBorder(),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: InkWell(
-                                    onTap: () => _kickPlayer(p),
-                                    child: Padding(
-                                      padding: const EdgeInsets.fromLTRB(11, 6, 8, 6),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Text.rich(
-                                            TextSpan(
-                                              children: [
-                                                TextSpan(text: '${p.seat}', style: const TextStyle(color: AppColors.white, fontWeight: FontWeight.w800, fontSize: 13)),
-                                                TextSpan(text: '  ${p.name}', style: TextStyle(color: p.isBot ? AppColors.muted : AppColors.gray, fontSize: 13)),
-                                              ],
-                                            ),
+                              Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(8),
+                                  onTap: _copyCode,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                                      textBaseline: TextBaseline.alphabetic,
+                                      children: [
+                                        const Text('房间', style: TextStyle(color: AppColors.muted, fontSize: 11, letterSpacing: 1)),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          _roomId,
+                                          style: const TextStyle(
+                                            color: AppColors.white,
+                                            fontSize: 20,
+                                            fontWeight: FontWeight.w700,
+                                            letterSpacing: 2,
+                                            fontFeatures: [FontFeature.tabularFigures()],
                                           ),
-                                          const SizedBox(width: 5),
-                                          const Icon(Icons.close_rounded, color: AppColors.dim, size: 14),
-                                        ],
-                                      ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                 ),
-                            ],
-                          ),
-                        ],
-                        if (n >= kMinPlayers) ...[
-                          const SizedBox(height: 22),
-                          Material(
-                            color: AppColors.surface,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              side: BorderSide(color: AppColors.line),
-                            ),
-                            clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                              onTap: _openBoardEditor,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
+                              ),
+                              Container(width: 1, height: 12, color: AppColors.line, margin: const EdgeInsets.symmetric(horizontal: 10)),
+                              Text.rich(
+                                TextSpan(
                                   children: [
-                                    Flexible(
-                                      child: Text(
-                                        b.valid
-                                            ? '本局板子 · $n 人：${boardText(b.counts)}'
-                                            : '板子需要调整：${b.reason.isEmpty ? '板子还没配好' : b.reason}',
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(color: b.valid ? AppColors.muted : AppColors.white, fontSize: 13, height: 1.5, fontWeight: b.valid ? FontWeight.w400 : FontWeight.w600),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    const Text('调整板子 ›', style: TextStyle(color: AppColors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+                                    const TextSpan(text: '已入座 ', style: TextStyle(color: AppColors.muted, fontSize: 12)),
+                                    TextSpan(text: '$n / ${r.maxPlayers}', style: const TextStyle(color: AppColors.white, fontSize: 14, fontWeight: FontWeight.w700)),
                                   ],
                                 ),
+                                style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]),
+                              ),
+                              if (r.locked) ...[
+                                const SizedBox(width: 8),
+                                const Text('已锁定', style: TextStyle(color: AppColors.muted, fontSize: 11)),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            width: 140,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(99),
+                              child: LinearProgressIndicator(
+                                value: r.maxPlayers > 0 ? (n / r.maxPlayers).clamp(0.0, 1.0) : 0,
+                                minHeight: 3,
+                                backgroundColor: AppColors.line,
+                                valueColor: const AlwaysStoppedAnimation<Color>(AppColors.white),
                               ),
                             ),
                           ),
-                          if (b.valid) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              minimal ? '精简模式 · 只发牌与夜晚提词，不记牌' : '完整模式 · 自动记牌与结算',
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(color: AppColors.dim, fontSize: 11, height: 1.45),
+                          const SizedBox(height: 12),
+                          Material(
+                            color: AppBtn.bg,
+                            shape: StadiumBorder(side: BorderSide(color: AppBtn.border)),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: _openLobbyManage,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                                child: Text('名单与管理 ›', style: TextStyle(color: AppBtn.textWeak, fontSize: 12, fontWeight: FontWeight.w600)),
+                              ),
                             ),
-                          ],
-                        ],
-                        if (_shuffleJustFinished && !_shuffling) ...[
-                          const SizedBox(height: 10),
-                          const Text(
-                            '牌堆已洗好，点击「开始发牌」',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: AppColors.gray, fontSize: 12, fontWeight: FontWeight.w600),
                           ),
-                          const SizedBox(height: 4),
-                          TextAction('重新洗牌', onTap: _playShuffle, fontSize: 13),
                         ],
-                      ],
+                      ),
                     ),
                   ),
                 ),
@@ -2647,10 +2864,10 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
       }
       final current = i == idx;
       final disabled = current || g.nightLocked;
-      final fg = current ? AppColors.black : (pending ? AppColors.muted : AppColors.white);
+      final fg = current ? AppBtn.textStrong : (pending ? AppBtn.textWeak : AppBtn.text);
       chips.add(Material(
-        color: current ? AppColors.white : AppColors.surface,
-        shape: StadiumBorder(side: BorderSide(color: current ? AppColors.white : AppColors.surface3)),
+        color: AppBtn.bg,
+        shape: StadiumBorder(side: BorderSide(color: current ? AppBtn.borderStrong : AppBtn.borderWeak)),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: disabled ? null : () => _jumpToNightStep(i),
@@ -2658,7 +2875,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
             padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
             child: Text(
               text,
-              style: TextStyle(color: fg, fontSize: 11, fontWeight: current ? FontWeight.w700 : FontWeight.w500, height: 1.2),
+              style: TextStyle(color: fg, fontSize: 11, fontWeight: current ? FontWeight.w800 : FontWeight.w500, height: 1.2),
             ),
           ),
         ),
@@ -2673,7 +2890,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
 
   Widget _miniButton(String label, {bool active = false, bool disabled = false, VoidCallback? onTap}) {
     return Material(
-      color: active ? AppColors.white : AppColors.surface2,
+      color: AppBtn.bg,
       borderRadius: BorderRadius.circular(10),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -2684,7 +2901,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: active ? AppColors.white : AppColors.line),
+            border: Border.all(color: disabled ? AppBtn.borderWeak : (active ? AppBtn.borderStrong : AppBtn.border)),
           ),
           child: Text(
             label,
@@ -2692,10 +2909,10 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: disabled
-                  ? AppColors.dim
-                  : (active ? AppColors.black : AppColors.white),
+                  ? AppBtn.textDim
+                  : (active ? AppBtn.textStrong : AppBtn.text),
               fontSize: 13,
-              fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+              fontWeight: active ? FontWeight.w800 : FontWeight.w600,
             ),
           ),
         ),
@@ -2731,7 +2948,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                 final disabled = dead || reason.isNotEmpty;
                 final active = selected == p.seat;
                 final child = Material(
-                  color: active ? AppColors.white : AppColors.surface2,
+                  color: AppBtn.bg,
                   borderRadius: BorderRadius.circular(11),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
@@ -2741,7 +2958,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(11),
-                        border: Border.all(color: active ? AppColors.white : AppColors.line),
+                        border: Border.all(color: disabled ? AppBtn.borderWeak : (active ? AppBtn.borderStrong : AppBtn.border)),
                       ),
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -2750,8 +2967,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                             '${p.seat} 号',
                             style: TextStyle(
                               color: disabled
-                                  ? AppColors.dim
-                                  : (active ? AppColors.black : AppColors.white),
+                                  ? AppBtn.textDim
+                                  : (active ? AppBtn.textStrong : AppBtn.text),
                               fontSize: 13,
                               fontWeight: FontWeight.w800,
                               fontFeatures: const [FontFeature.tabularFigures()],
@@ -2765,8 +2982,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               color: disabled
-                                  ? AppColors.dim
-                                  : (active ? AppColors.black.withValues(alpha: 0.65) : AppColors.muted),
+                                  ? AppBtn.textDim
+                                  : (active ? AppBtn.textWeak : AppBtn.textWeak.withValues(alpha: 0.75)),
                               fontSize: 10,
                               height: 1.15,
                             ),
@@ -3229,8 +3446,8 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
       child: SizedBox(
         width: 124,
         child: Material(
-          color: muted ? AppColors.surface2 : AppColors.surface,
-          shape: StadiumBorder(side: BorderSide(color: muted ? const Color(0x66FFFFFF) : AppColors.line)),
+          color: AppBtn.bg,
+          shape: StadiumBorder(side: BorderSide(color: muted ? AppBtn.borderStrong : AppBtn.borderWeak)),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: () => _onAmbientTap('mute'),
@@ -3240,7 +3457,7 @@ class _HostPageState extends State<HostPage> with WidgetsBindingObserver, Ticker
                 child: Text(
                   muted ? '已静音' : '静音',
                   style: TextStyle(
-                    color: muted ? AppColors.white : AppColors.gray,
+                    color: muted ? AppBtn.textStrong : AppBtn.textWeak,
                     fontSize: 12,
                     fontWeight: muted ? FontWeight.w700 : FontWeight.w600,
                     letterSpacing: 0.6,
@@ -3490,8 +3707,11 @@ class _SegButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return Expanded(
       child: Material(
-        color: active ? AppColors.white : Colors.transparent,
-        borderRadius: BorderRadius.circular(12),
+        color: AppBtn.bg,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: active ? AppBtn.borderStrong : AppBtn.borderWeak),
+        ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
@@ -3500,7 +3720,7 @@ class _SegButton extends StatelessWidget {
             child: Center(
               child: Text(
                 label,
-                style: TextStyle(color: active ? AppColors.black : AppColors.gray, fontSize: 14, fontWeight: FontWeight.w700),
+                style: TextStyle(color: active ? AppBtn.textStrong : AppBtn.textWeak, fontSize: 14, fontWeight: active ? FontWeight.w800 : FontWeight.w600),
               ),
             ),
           ),
@@ -3725,14 +3945,14 @@ class _SettingsSheetState extends State<_SettingsSheet> {
                             ),
                             const SizedBox(width: 8),
                             Material(
-                              color: Colors.transparent,
-                              borderRadius: BorderRadius.circular(8),
+                              color: AppBtn.bg,
+                              shape: StadiumBorder(side: BorderSide(color: AppBtn.border)),
                               clipBehavior: Clip.antiAlias,
                               child: InkWell(
                                 onTap: widget.onBoard,
                                 child: const Padding(
-                                  padding: EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-                                  child: Text('调整板子 ›', style: TextStyle(color: AppColors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+                                  padding: EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                  child: Text('调整板子 ›', style: TextStyle(color: AppBtn.text, fontSize: 12, fontWeight: FontWeight.w700)),
                                 ),
                               ),
                             ),
@@ -4311,18 +4531,22 @@ class _BoardSheetState extends State<_BoardSheet> {
                 Semantics(
                   button: true,
                   label: '查看${role.name}说明',
-                  child: InkWell(
-                    onTap: () => setState(() {
-                      if (open) {
-                        _openInfo.remove(k);
-                      } else {
-                        _openInfo.add(k);
-                      }
-                    }),
-                    borderRadius: BorderRadius.circular(12),
-                    child: Padding(
-                      padding: const EdgeInsets.all(3),
-                      child: Icon(open ? Icons.info : Icons.info_outline_rounded, color: AppColors.muted, size: 15),
+                  child: Material(
+                    color: AppBtn.bg,
+                    shape: CircleBorder(side: BorderSide(color: open ? AppBtn.borderStrong : AppBtn.borderWeak)),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => setState(() {
+                        if (open) {
+                          _openInfo.remove(k);
+                        } else {
+                          _openInfo.add(k);
+                        }
+                      }),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Icon(open ? Icons.info : Icons.info_outline_rounded, color: open ? AppBtn.text : AppBtn.textWeak, size: 14),
+                      ),
                     ),
                   ),
                 ),
@@ -4359,15 +4583,15 @@ class _MiniStepButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: AppColors.surface3,
-      shape: const CircleBorder(),
+      color: AppBtn.bg,
+      shape: CircleBorder(side: BorderSide(color: onTap == null ? AppBtn.borderWeak : AppBtn.border)),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         child: SizedBox(
           width: 26,
           height: 26,
-          child: Icon(icon, size: 15, color: onTap == null ? AppColors.dim : AppColors.white),
+          child: Icon(icon, size: 15, color: onTap == null ? AppBtn.textDim : AppBtn.text),
         ),
       ),
     );
@@ -4382,8 +4606,8 @@ class _LobbyMiniButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: onTap == null ? AppColors.surface : AppColors.surface2,
-      shape: StadiumBorder(side: BorderSide(color: onTap == null ? AppColors.line : AppColors.surface3)),
+      color: AppBtn.bg,
+      shape: StadiumBorder(side: BorderSide(color: onTap == null ? AppBtn.borderWeak : AppBtn.border)),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
@@ -4392,7 +4616,7 @@ class _LobbyMiniButton extends StatelessWidget {
           child: Text(
             label,
             style: TextStyle(
-              color: onTap == null ? AppColors.dim : AppColors.gray,
+              color: onTap == null ? AppBtn.textDim : AppBtn.text,
               fontSize: 12,
               fontWeight: FontWeight.w600,
             ),
@@ -4411,14 +4635,14 @@ class _BoardPillButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: onTap == null ? AppColors.surface3 : AppColors.white,
-      shape: const StadiumBorder(),
+      color: AppBtn.bg,
+      shape: StadiumBorder(side: BorderSide(color: onTap == null ? AppBtn.borderWeak : AppBtn.borderStrong)),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          child: Text(label, style: TextStyle(color: onTap == null ? AppColors.dim : AppColors.black, fontSize: 12, fontWeight: FontWeight.w700)),
+          child: Text(label, style: TextStyle(color: onTap == null ? AppBtn.textDim : AppBtn.textStrong, fontSize: 12, fontWeight: FontWeight.w700)),
         ),
       ),
     );
@@ -4433,14 +4657,14 @@ class _BoardLinkButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: Colors.transparent,
-      borderRadius: BorderRadius.circular(8),
+      color: AppBtn.bg,
+      shape: StadiumBorder(side: BorderSide(color: onTap == null ? AppBtn.borderWeak : AppBtn.borderWeak)),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          child: Text(label, style: const TextStyle(color: AppColors.gray, fontSize: 12, fontWeight: FontWeight.w600)),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Text(label, style: TextStyle(color: onTap == null ? AppBtn.textDim : AppBtn.textWeak, fontSize: 12, fontWeight: FontWeight.w600)),
         ),
       ),
     );

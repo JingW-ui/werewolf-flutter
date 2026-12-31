@@ -16,6 +16,18 @@ class AppColors {
   static const dim = Color(0xFF555555);
 }
 
+/// 统一按钮规范：所有按钮纯黑底，靠白字透明度与描边强弱区分层级，不使用白底按钮。
+class AppBtn {
+  static const bg = AppColors.black;
+  static const textStrong = Color(0xF2FFFFFF); // 95% 白：主按钮、选中项
+  static const text = Color(0xC7FFFFFF);       // 78% 白：次按钮
+  static const textWeak = Color(0x9EFFFFFF);   // 62% 白：辅助按钮
+  static const textDim = Color(0x5CFFFFFF);    // 36% 白：禁用/最弱
+  static const borderStrong = Color(0x8CFFFFFF); // 55% 白边
+  static const border = Color(0x3DFFFFFF);       // 24% 白边
+  static const borderWeak = Color(0x24FFFFFF);   // 14% 白边
+}
+
 ThemeData buildAppTheme() {
   const scheme = ColorScheme.dark(
     primary: AppColors.white,
@@ -97,12 +109,14 @@ ThemeData buildAppTheme() {
     ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith((states) {
-        return states.contains(WidgetState.selected) ? AppColors.black : AppColors.gray;
+        return states.contains(WidgetState.selected) ? AppColors.white : AppColors.muted;
       }),
       trackColor: WidgetStateProperty.resolveWith((states) {
-        return states.contains(WidgetState.selected) ? AppColors.white : AppColors.surface3;
+        return states.contains(WidgetState.selected) ? AppColors.surface3 : AppColors.black;
       }),
-      trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+      trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+        return states.contains(WidgetState.selected) ? AppBtn.border : AppBtn.borderWeak;
+      }),
     ),
     textSelectionTheme: const TextSelectionThemeData(
       cursorColor: AppColors.white,

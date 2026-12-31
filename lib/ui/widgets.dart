@@ -65,17 +65,24 @@ class TextAction extends StatelessWidget {
   Widget build(BuildContext context) {
     return Material(
       color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-          child: Text(
-            label,
-            style: TextStyle(
-              color: onTap == null ? AppColors.dim : (color ?? AppColors.white),
-              fontSize: fontSize,
-              fontWeight: FontWeight.w600,
+      child: Ink(
+        decoration: BoxDecoration(
+          color: AppBtn.bg,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: onTap == null ? AppBtn.borderWeak : AppBtn.border),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(10),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            child: Text(
+              label,
+              style: TextStyle(
+                color: onTap == null ? AppBtn.textDim : (color ?? AppBtn.text),
+                fontSize: fontSize,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ),
@@ -111,28 +118,19 @@ class AppButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final enabled = onTap != null && !loading;
-    final fg = switch (kind) {
-      AppButtonKind.primary => enabled ? AppColors.white : AppColors.muted,
-      AppButtonKind.secondary => enabled ? AppColors.white : AppColors.muted,
-      AppButtonKind.ghost => enabled ? AppColors.white : AppColors.muted,
-    };
-    final borderColor = !enabled
-        ? AppColors.line
-        : (kind == AppButtonKind.primary ? const Color(0x55FFFFFF) : AppColors.line);
-    final gradient = !enabled
-        ? null
+    final fg = !enabled
+        ? AppBtn.textDim
         : switch (kind) {
-            AppButtonKind.primary => const LinearGradient(
-                colors: [Color(0xFF2C2C2C), Color(0xFF171717)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-            AppButtonKind.secondary => const LinearGradient(
-                colors: [Color(0xFF1E1E1E), Color(0xFF151515)],
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-              ),
-            AppButtonKind.ghost => null,
+            AppButtonKind.primary => AppBtn.textStrong,
+            AppButtonKind.secondary => AppBtn.text,
+            AppButtonKind.ghost => AppBtn.textWeak,
+          };
+    final borderColor = !enabled
+        ? AppBtn.borderWeak
+        : switch (kind) {
+            AppButtonKind.primary => AppBtn.borderStrong,
+            AppButtonKind.secondary => AppBtn.border,
+            AppButtonKind.ghost => AppBtn.borderWeak,
           };
 
     final child = Material(
@@ -141,8 +139,7 @@ class AppButton extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: Ink(
         decoration: BoxDecoration(
-          color: enabled ? (kind == AppButtonKind.ghost ? Colors.transparent : null) : AppColors.surface3,
-          gradient: gradient,
+          color: AppBtn.bg,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(color: borderColor),
         ),
@@ -286,22 +283,22 @@ class _RoundStepButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: AppColors.surface2,
-      shape: const CircleBorder(),
+      color: AppBtn.bg,
+      shape: CircleBorder(side: BorderSide(color: onTap == null ? AppBtn.borderWeak : AppBtn.border)),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         child: SizedBox(
           width: 34,
           height: 34,
-          child: Icon(icon, size: 18, color: onTap == null ? AppColors.dim : AppColors.white),
+          child: Icon(icon, size: 18, color: onTap == null ? AppBtn.textDim : AppBtn.text),
         ),
       ),
     );
   }
 }
 
-/// 统一确认弹窗（黑底，主按钮白底黑字）。
+/// 统一确认弹窗（黑底白字，主按钮同样为黑底强白字）。
 Future<bool> showAppConfirm(
   BuildContext context, {
   required String title,
@@ -318,13 +315,23 @@ Future<bool> showAppConfirm(
       actions: [
         TextButton(
           onPressed: () => Navigator.of(ctx).pop(false),
-          child: Text(cancelText, style: const TextStyle(color: AppColors.gray, fontWeight: FontWeight.w600)),
+          style: TextButton.styleFrom(
+            backgroundColor: AppBtn.bg,
+            foregroundColor: AppBtn.textWeak,
+            side: const BorderSide(color: AppBtn.borderWeak),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          ),
+          child: Text(cancelText, style: const TextStyle(fontWeight: FontWeight.w600)),
         ),
         FilledButton(
           onPressed: () => Navigator.of(ctx).pop(true),
           style: FilledButton.styleFrom(
-            backgroundColor: AppColors.white,
-            foregroundColor: AppColors.black,
+            backgroundColor: AppBtn.bg,
+            foregroundColor: AppBtn.textStrong,
+            disabledBackgroundColor: AppBtn.bg,
+            disabledForegroundColor: AppBtn.textDim,
+            side: const BorderSide(color: AppBtn.borderStrong),
             elevation: 0,
             padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
